@@ -17,22 +17,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,18 +35,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nordic.stepcounter.R
 import com.nordic.stepcounter.data.preferences.AppTheme
-import com.nordic.stepcounter.domain.StepCalculationEngine
 import com.nordic.stepcounter.domain.backup.BackupSnapshot
 import com.nordic.stepcounter.ui.BackupErrorReason
 import com.nordic.stepcounter.ui.BackupSuccessType
 import com.nordic.stepcounter.ui.BackupUiState
 import com.nordic.stepcounter.ui.StepUiState
+import com.nordic.stepcounter.ui.screens.profile.CalibrationDialog
+import com.nordic.stepcounter.ui.screens.profile.CustomGoalDialog
+import com.nordic.stepcounter.ui.screens.profile.ExportPassphraseDialog
+import com.nordic.stepcounter.ui.screens.profile.RestorePreviewDialog
+import com.nordic.stepcounter.ui.screens.profile.UnlockBackupDialog
 import com.nordic.stepcounter.ui.theme.LocalStepPalette
 import com.nordic.stepcounter.ui.theme.displayName
 import com.nordic.stepcounter.ui.theme.isDark
@@ -61,7 +57,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
-import kotlin.math.roundToInt
 
 private val GOAL_PRESETS = listOf(6000, 8000, 10000, 12000)
 
@@ -401,520 +396,54 @@ fun ProfileScreen(
     }
 
     if (showCustomGoalDialog) {
-        var goalText by rememberSaveable(state.dailyGoal) {
-            mutableStateOf(state.dailyGoal.toString())
-        }
-        val parsedGoal = goalText.trim().toIntOrNull()
-        val isGoalValid = parsedGoal != null && parsedGoal in 1_000..100_000
-
-        AlertDialog(
-            onDismissRequest = { showCustomGoalDialog = false },
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    text = stringResource(R.string.profile_custom_goal_dialog_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.primaryText
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = goalText,
-                        onValueChange = { input ->
-                            goalText = input.filter { it.isDigit() }.take(6)
-                        },
-                        singleLine = true,
-                        isError = goalText.isNotEmpty() && !isGoalValid,
-                        label = {
-                            Text(
-                                text = stringResource(R.string.profile_custom_goal_hint),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (goalText.isNotEmpty() && !isGoalValid) {
-                        Text(
-                            text = stringResource(R.string.profile_custom_goal_error),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.accent
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = isGoalValid,
-                    onClick = {
-                        if (parsedGoal != null && parsedGoal in 1_000..100_000) {
-                            onSelectGoal(parsedGoal)
-                            showCustomGoalDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
-                ) {
-                    Text(stringResource(R.string.action_save), color = palette.background)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomGoalDialog = false }) {
-                    Text(stringResource(R.string.action_cancel), color = palette.mutedText)
-                }
+        CustomGoalDialog(
+            currentGoal = state.dailyGoal,
+            onDismiss = { showCustomGoalDialog = false },
+            onSaveGoal = { newGoal ->
+                onSelectGoal(newGoal)
+                showCustomGoalDialog = false
             }
         )
     }
 
     if (showCalibrationDialog) {
-        var editHeight by rememberSaveable { mutableFloatStateOf(state.heightCm) }
-        var editWeight by rememberSaveable { mutableFloatStateOf(state.weightKg) }
-        var editIsMale by rememberSaveable { mutableStateOf(state.isMale) }
-        var editCustomStride by rememberSaveable { mutableFloatStateOf(state.customStrideMeters) }
-
-        AlertDialog(
-            onDismissRequest = { showCalibrationDialog = false },
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    text = stringResource(R.string.dialog_calibrate_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.primaryText
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Sex selection
-                    Column {
-                        Text(
-                            stringResource(R.string.dialog_sex_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.mutedText
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = editIsMale,
-                                onClick = { editIsMale = true },
-                                label = { Text(stringResource(R.string.sex_male), style = MaterialTheme.typography.labelSmall) }
-                            )
-                            FilterChip(
-                                selected = !editIsMale,
-                                onClick = { editIsMale = false },
-                                label = { Text(stringResource(R.string.sex_female), style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-
-                    // Height adjustment
-                    Column {
-                        Text(
-                            stringResource(R.string.dialog_height_label, editHeight.toInt()),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.mutedText
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { editHeight = (editHeight - 5f).coerceAtLeast(100f) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("-5", color = palette.primaryText, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { editHeight = (editHeight - 1f).coerceAtLeast(100f) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("-1", color = palette.primaryText, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { editHeight = (editHeight + 1f).coerceAtMost(250f) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("+1", color = palette.primaryText, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { editHeight = (editHeight + 5f).coerceAtMost(250f) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("+5", color = palette.primaryText, maxLines = 1)
-                            }
-                        }
-                    }
-
-                    // Weight adjustment
-                    Column {
-                        Text(
-                            stringResource(R.string.dialog_weight_label, editWeight.toInt()),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.mutedText
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { editWeight = (editWeight - 5f).coerceAtLeast(30f) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("-5", color = palette.primaryText, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { editWeight = (editWeight - 1f).coerceAtLeast(30f) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("-1", color = palette.primaryText, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { editWeight = (editWeight + 1f).coerceAtMost(250f) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("+1", color = palette.primaryText, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { editWeight = (editWeight + 5f).coerceAtMost(250f) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("+5", color = palette.primaryText, maxLines = 1)
-                            }
-                        }
-                    }
-
-                    // Custom Stride adjustment (rounded cleanly to 2 decimal places)
-                    Column {
-                        val computedStride = StepCalculationEngine.calculateDefaultStrideLengthMeters(editHeight, editIsMale)
-                        Text(
-                            text = if (editCustomStride > 0f) {
-                                stringResource(R.string.dialog_custom_stride_label, editCustomStride)
-                            } else {
-                                stringResource(R.string.dialog_estimated_stride_label, computedStride)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.mutedText
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = editCustomStride == 0f,
-                                onClick = { editCustomStride = 0f },
-                                label = {
-                                    Text(
-                                        stringResource(R.string.stride_auto),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    val base = roundStride(if (editCustomStride > 0f) editCustomStride else computedStride)
-                                    editCustomStride = roundStride(base - 0.02f).coerceIn(0.30f, 1.50f)
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("-0.02", color = palette.primaryText, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    val base = roundStride(if (editCustomStride > 0f) editCustomStride else computedStride)
-                                    editCustomStride = roundStride(base + 0.02f).coerceIn(0.30f, 1.50f)
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text("+0.02", color = palette.primaryText, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val finalCustomStride = if (editCustomStride > 0f) roundStride(editCustomStride) else 0f
-                        onUpdatePhysicalProfile(editHeight, editWeight, editIsMale, finalCustomStride)
-                        showCalibrationDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
-                ) {
-                    Text(stringResource(R.string.action_save), color = palette.background)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCalibrationDialog = false }) {
-                    Text(stringResource(R.string.action_cancel), color = palette.mutedText)
-                }
+        CalibrationDialog(
+            initialHeightCm = state.heightCm,
+            initialWeightKg = state.weightKg,
+            initialIsMale = state.isMale,
+            initialCustomStrideMeters = state.customStrideMeters,
+            onDismiss = { showCalibrationDialog = false },
+            onSave = { heightCm, weightKg, isMale, customStrideMeters ->
+                onUpdatePhysicalProfile(heightCm, weightKg, isMale, customStrideMeters)
+                showCalibrationDialog = false
             }
         )
     }
 
     if (showExportPassphraseDialog) {
-        var passphrase by remember { mutableStateOf("") }
-        var confirmPassphrase by remember { mutableStateOf("") }
-        var showPassword by remember { mutableStateOf(false) }
-        val needsConfirm = passphrase.isNotEmpty()
-        val isMismatch = needsConfirm && confirmPassphrase != passphrase
-        val canProceed = !needsConfirm || confirmPassphrase == passphrase
-
-        AlertDialog(
-            onDismissRequest = { showExportPassphraseDialog = false },
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_export_dialog_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.primaryText
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.backup_export_dialog_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.mutedText
-                    )
-                    PassphraseTextField(
-                        value = passphrase,
-                        onValueChange = { passphrase = it },
-                        label = stringResource(R.string.backup_passphrase_label),
-                        showPassword = showPassword,
-                        onToggleShowPassword = { showPassword = !showPassword }
-                    )
-                    if (needsConfirm) {
-                        OutlinedTextField(
-                            value = confirmPassphrase,
-                            onValueChange = { confirmPassphrase = it },
-                            singleLine = true,
-                            isError = isMismatch,
-                            label = { Text(stringResource(R.string.backup_passphrase_confirm_label)) },
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (isMismatch) {
-                            Text(
-                                text = stringResource(R.string.backup_passphrase_mismatch),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.accent
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = canProceed,
-                    onClick = {
-                        val chosen = passphrase.ifEmpty { null }
-                        showExportPassphraseDialog = false
-                        onRequestExportBackup(chosen)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
-                ) {
-                    Text(stringResource(R.string.backup_export_continue), color = palette.background)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExportPassphraseDialog = false }) {
-                    Text(stringResource(R.string.action_cancel), color = palette.mutedText)
-                }
+        ExportPassphraseDialog(
+            onDismiss = { showExportPassphraseDialog = false },
+            onContinue = { chosen ->
+                showExportPassphraseDialog = false
+                onRequestExportBackup(chosen)
             }
         )
     }
 
     if (backupState is BackupUiState.PassphraseRequired) {
-        var unlockPassphrase by remember(backupState.pendingBytes) { mutableStateOf("") }
-        var showPassword by remember { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = onDismissBackupState,
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_unlock_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.primaryText
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.backup_unlock_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.mutedText
-                    )
-                    PassphraseTextField(
-                        value = unlockPassphrase,
-                        onValueChange = { unlockPassphrase = it },
-                        label = stringResource(R.string.backup_unlock_label),
-                        showPassword = showPassword,
-                        onToggleShowPassword = { showPassword = !showPassword },
-                        isError = backupState.isRetry
-                    )
-                    if (backupState.isRetry) {
-                        Text(
-                            text = stringResource(R.string.backup_unlock_wrong),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.accent
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = unlockPassphrase.isNotEmpty(),
-                    onClick = { onUnlockEncryptedBackup(backupState.pendingBytes, unlockPassphrase) },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
-                ) {
-                    Text(stringResource(R.string.backup_unlock_action), color = palette.background)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissBackupState) {
-                    Text(stringResource(R.string.action_cancel), color = palette.mutedText)
-                }
-            }
+        UnlockBackupDialog(
+            state = backupState,
+            onDismiss = onDismissBackupState,
+            onUnlock = onUnlockEncryptedBackup
         )
     }
 
     if (backupState is BackupUiState.RestorePreview) {
-        var restoreProfile by remember(backupState.snapshot) { mutableStateOf(true) }
-        val summary = backupState.summary
-
-        AlertDialog(
-            onDismissRequest = onDismissBackupState,
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_preview_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.primaryText
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (summary.dayCount > 0) {
-                        Text(
-                            text = stringResource(
-                                R.string.backup_preview_summary,
-                                summary.dayCount,
-                                String.format(locale, "%,d", summary.totalSteps)
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.primaryText
-                        )
-                        if (summary.earliestDate != null && summary.latestDate != null) {
-                            Text(
-                                text = stringResource(
-                                    R.string.backup_preview_range,
-                                    summary.earliestDate,
-                                    summary.latestDate
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.mutedText
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = stringResource(R.string.backup_preview_empty),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.mutedText
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.backup_preview_merge_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.mutedText
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { restoreProfile = !restoreProfile },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = restoreProfile,
-                            onCheckedChange = { restoreProfile = it }
-                        )
-                        Text(
-                            text = stringResource(R.string.backup_preview_restore_profile),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.primaryText
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { onConfirmRestoreBackup(backupState.snapshot, restoreProfile) },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
-                ) {
-                    Text(stringResource(R.string.backup_preview_confirm), color = palette.background)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissBackupState) {
-                    Text(stringResource(R.string.action_cancel), color = palette.mutedText)
-                }
-            }
+        RestorePreviewDialog(
+            state = backupState,
+            locale = locale,
+            onDismiss = onDismissBackupState,
+            onConfirm = onConfirmRestoreBackup
         )
     }
 }
-
-@Composable
-private fun PassphraseTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    showPassword: Boolean,
-    onToggleShowPassword: () -> Unit,
-    isError: Boolean = false
-) {
-    val palette = LocalStepPalette.current
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        isError = isError,
-        label = { Text(label) },
-        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-        trailingIcon = {
-            TextButton(onClick = onToggleShowPassword) {
-                Text(
-                    text = stringResource(
-                        if (showPassword) R.string.backup_passphrase_hide else R.string.backup_passphrase_show
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.accent
-                )
-            }
-        },
-        modifier = Modifier.fillMaxWidth()
-    )
-}
-
-private fun roundStride(value: Float): Float = (value * 100f).roundToInt() / 100f

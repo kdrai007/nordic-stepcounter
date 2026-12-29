@@ -10,6 +10,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -24,11 +26,15 @@ fun PauseResumeButton(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalStepPalette.current
+    val haptic = LocalHapticFeedback.current
     val activeBorderColor = if (isPaused) palette.accent else palette.border
     val activeContentColor = if (isPaused) palette.accent else palette.primaryText
 
     OutlinedButton(
-        onClick = onToggle,
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            onToggle()
+        },
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
