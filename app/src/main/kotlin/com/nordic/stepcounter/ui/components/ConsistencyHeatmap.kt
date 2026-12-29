@@ -182,22 +182,18 @@ fun ConsistencyHeatmap(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // Main grid: day-of-week column + weeks columns
-        Row(
+        // Main grid: 7 horizontal rows (Mon..Sun) so labels stay aligned to exact row centers
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top
+            verticalArrangement = Arrangement.spacedBy(cellGap)
         ) {
-            // Day-of-week labels (Mon, Wed, Fri)
-            Column(
-                modifier = Modifier.width(dayLabelWidth),
-                verticalArrangement = Arrangement.spacedBy(cellGap),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                dayLabels.forEach { label ->
+            dayLabels.forEachIndexed { dayIdx, label ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f),
+                        modifier = Modifier.width(dayLabelWidth),
                         contentAlignment = Alignment.Center
                     ) {
                         if (label.isNotEmpty()) {
@@ -208,25 +204,19 @@ fun ConsistencyHeatmap(
                             )
                         }
                     }
-                }
-            }
 
-            Spacer(modifier = Modifier.width(cellGap))
+                    Spacer(modifier = Modifier.width(cellGap))
 
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(cellGap)
-            ) {
-                grid.forEach { weekDates ->
-                    Column(
+                    Row(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(cellGap)
+                        horizontalArrangement = Arrangement.spacedBy(cellGap)
                     ) {
-                        weekDates.forEach { date ->
+                        grid.forEach { weekDates ->
+                            val date = weekDates[dayIdx]
                             if (date == null) {
                                 Spacer(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .weight(1f)
                                         .aspectRatio(1f)
                                 )
                             } else {
@@ -274,7 +264,7 @@ fun ConsistencyHeatmap(
 
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .weight(1f)
                                         .aspectRatio(1f)
                                         .clip(cellShape)
                                         .background(cellColor)

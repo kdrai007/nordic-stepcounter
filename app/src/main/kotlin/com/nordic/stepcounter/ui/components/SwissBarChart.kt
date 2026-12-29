@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,7 +114,17 @@ fun SwissBarChart(
     val peakSteps = remember(values) { values.maxOrNull() ?: 0 }
     val formattedPeak = String.format(Locale.getDefault(), "%,d", peakSteps)
     val formattedMax = String.format(Locale.getDefault(), "%,d", safeMax)
-    val selectedIdx = (selectedIndexOverride ?: internalSelectedIndex)?.takeIf { it in values.indices }
+    var previousOverride by remember { mutableStateOf(selectedIndexOverride) }
+    val clearedByOverride = previousOverride != null && selectedIndexOverride == null
+    val selectedIdx = (selectedIndexOverride ?: if (clearedByOverride) null else internalSelectedIndex)
+        ?.takeIf { it in values.indices }
+
+    SideEffect {
+        if (clearedByOverride) {
+            internalSelectedIndex = null
+        }
+        previousOverride = selectedIndexOverride
+    }
 
     val currentSelected by rememberUpdatedState(selectedIdx)
     val currentOnBarSelected by rememberUpdatedState(onBarSelected)
@@ -214,7 +225,11 @@ fun SwissBarChart(
                         ) ?: return
 
                         if (scrubbedIdx != lastScrubbedIndex) {
-                            val changedSelection = scrubbedIdx != currentSelected
+                            val changedSelection = if (lastScrubbedIndex == null) {
+                                scrubbedIdx != currentSelected
+                            } else {
+                                true
+                            }
                             lastScrubbedIndex = scrubbedIdx
                             internalSelectedIndex = scrubbedIdx
                             if (changedSelection) {
