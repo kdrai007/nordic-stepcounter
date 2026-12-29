@@ -328,7 +328,7 @@ fun HistoryScreen(
             maxValue = chartMax,
             barLabels = barLabels,
             xAxisTicks = xAxisTicks,
-            periodLabel = tabTitles[selectedTab],
+            periodLabel = "${tabTitles[selectedTab]} $periodRangeLabel",
             goalValue = if (selectedTab == 0) null else state.dailyGoal,
             selectedIndexOverride = if (selectedTab == 0) null else selectedBarIndex,
             onBarSelected = if (selectedTab == 0) {

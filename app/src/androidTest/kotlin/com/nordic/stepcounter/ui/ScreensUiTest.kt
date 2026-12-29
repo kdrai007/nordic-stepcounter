@@ -1,15 +1,22 @@
 package com.nordic.stepcounter.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import com.nordic.stepcounter.data.local.DailyStepEntity
 import com.nordic.stepcounter.data.local.HourlyStepEntity
 import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
 import com.nordic.stepcounter.ui.screens.HistoryScreen
 import com.nordic.stepcounter.ui.screens.ProfileScreen
 import com.nordic.stepcounter.ui.screens.TodayScreen
@@ -97,19 +104,32 @@ class ScreensUiTest {
     @Test
     fun profileScreen_allowsCustomGoalAndThemeSelection() {
         var selectedGoal = 6000
+        var selectedPalette = ThemePalette.NORDIC
+        var selectedAppearance = ThemeAppearance.DARK
         var selectedTheme = AppTheme.NORDIC_DARK
-        val state = StepUiState(
-            isLoaded = true,
-            dailyGoal = 6000,
-            appTheme = AppTheme.NORDIC_DARK
-        )
 
         composeRule.setContent {
-            NordicStepTheme(appTheme = state.appTheme) {
+            var currentPalette by remember { mutableStateOf(ThemePalette.NORDIC) }
+            var currentAppearance by remember { mutableStateOf(ThemeAppearance.DARK) }
+            val currentTheme = AppTheme.resolve(currentPalette, currentAppearance, isSystemDark = false)
+            NordicStepTheme(palette = currentPalette, appearance = currentAppearance) {
                 ProfileScreen(
-                    state = state,
+                    state = StepUiState(
+                        isLoaded = true,
+                        dailyGoal = 6000,
+                        appTheme = currentTheme,
+                        themePalette = currentPalette,
+                        themeAppearance = currentAppearance
+                    ),
                     onSelectGoal = { selectedGoal = it },
-                    onSelectTheme = { selectedTheme = it }
+                    onSelectTheme = { selectedTheme = it },
+                    onSelectThemeSelection = { palette, appearance ->
+                        currentPalette = palette
+                        currentAppearance = appearance
+                        selectedPalette = palette
+                        selectedAppearance = appearance
+                        selectedTheme = AppTheme.resolve(palette, appearance, isSystemDark = false)
+                    }
                 )
             }
         }
@@ -119,7 +139,10 @@ class ScreensUiTest {
         composeRule.onNodeWithText("SAVE").performClick()
         assertEquals(7500, selectedGoal)
 
-        composeRule.onNodeWithText("Tokyo Night Light").performClick()
+        composeRule.onNodeWithText("LIGHT").performScrollTo().performClick()
+        composeRule.onNodeWithText("Tokyo Night").performScrollTo().performClick()
+        assertEquals(ThemePalette.TOKYONIGHT, selectedPalette)
+        assertEquals(ThemeAppearance.LIGHT, selectedAppearance)
         assertEquals(AppTheme.TOKYONIGHT_LIGHT, selectedTheme)
     }
 }

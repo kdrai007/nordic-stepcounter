@@ -133,9 +133,10 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.OpenDocumentTree()
             ) { uri ->
                 if (uri != null) {
-                    safTreeBackupIO.takePersistablePermission(uri)
-                    AutoBackupJobService.schedule(this@MainActivity, uri)
-                    viewModel.updateAutoBackupConfig(true, uri.toString())
+                    val permissionGranted = safTreeBackupIO.takePersistablePermission(uri).isSuccess
+                    if (permissionGranted && AutoBackupJobService.schedule(this@MainActivity, uri)) {
+                        viewModel.updateAutoBackupConfig(true, uri.toString())
+                    }
                 }
             }
 
@@ -270,6 +271,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            var hasObservedInitialWidgetState by remember { mutableStateOf(false) }
+            LaunchedEffect(
+                state.isLoaded,
+                state.dailyGoal,
+                state.themePalette,
+                state.themeAppearance,
+                state.unitSystem
+            ) {
+                if (!state.isLoaded) return@LaunchedEffect
+                if (hasObservedInitialWidgetState) {
+                    StepCounterWidgetProvider.requestUpdate(this@MainActivity)
+                } else {
+                    hasObservedInitialWidgetState = true
+                }
+            }
+
             NordicStepTheme(
                 palette = state.themePalette,
                 appearance = state.themeAppearance
@@ -345,14 +362,8 @@ class MainActivity : ComponentActivity() {
                         )
                         2 -> ProfileScreen(
                             state = state,
-                            onSelectGoal = { goal ->
-                                viewModel.updateDailyGoal(goal)
-                                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
-                            },
-                            onSelectTheme = { theme ->
-                                viewModel.updateAppTheme(theme)
-                                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
-                            },
+                            onSelectGoal = viewModel::updateDailyGoal,
+                            onSelectTheme = viewModel::updateAppTheme,
                             onUpdatePhysicalProfile = viewModel::updatePhysicalProfile,
                             backupState = backupState,
                             onRequestExportBackup = { passphrase ->
@@ -367,14 +378,8 @@ class MainActivity : ComponentActivity() {
                             onUnlockEncryptedBackup = viewModel::unlockEncryptedBackup,
                             onConfirmRestoreBackup = viewModel::confirmRestore,
                             onDismissBackupState = viewModel::dismissBackupState,
-                            onSelectUnitSystem = { unit ->
-                                viewModel.updateUnitSystem(unit)
-                                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
-                            },
-                            onSelectThemeSelection = { themePalette, themeAppearance ->
-                                viewModel.updateThemeSelection(themePalette, themeAppearance)
-                                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
-                            },
+                            onSelectUnitSystem = viewModel::updateUnitSystem,
+                            onSelectThemeSelection = viewModel::updateThemeSelection,
                             onToggleGoalNotification = viewModel::updateGoalNotificationEnabled,
                             onToggleLockScreenPrivacy = viewModel::updateLockScreenPrivacyEnabled,
                             onRequestExportCsv = {
@@ -386,8 +391,9 @@ class MainActivity : ComponentActivity() {
                                         .takeIf { it.isNotBlank() }
                                         ?.let { runCatching { it.toUri() }.getOrNull() }
                                     if (existingUri != null && safTreeBackupIO.hasPersistedWritePermission(existingUri)) {
-                                        AutoBackupJobService.schedule(this@MainActivity, existingUri)
-                                        viewModel.updateAutoBackupConfig(true, existingUri.toString())
+                                        if (AutoBackupJobService.schedule(this@MainActivity, existingUri)) {
+                                            viewModel.updateAutoBackupConfig(true, existingUri.toString())
+                                        }
                                     } else {
                                         autoBackupFolderLauncher.launch(null)
                                     }
