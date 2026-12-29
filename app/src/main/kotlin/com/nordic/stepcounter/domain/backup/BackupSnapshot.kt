@@ -3,7 +3,10 @@ package com.nordic.stepcounter.domain.backup
 import com.nordic.stepcounter.data.local.DailyStepEntity
 import com.nordic.stepcounter.data.local.HourlyStepEntity
 import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
 import com.nordic.stepcounter.data.preferences.UserProfile
+import com.nordic.stepcounter.domain.UnitSystem
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -15,7 +18,10 @@ data class BackupProfile(
     val isMale: Boolean,
     val customStrideLengthMeters: Float,
     val dailyGoal: Int,
-    val appTheme: AppTheme
+    val appTheme: AppTheme,
+    val unitSystem: UnitSystem = UnitSystem.METRIC,
+    val themePalette: ThemePalette = appTheme.palette,
+    val themeAppearance: ThemeAppearance = appTheme.defaultAppearance
 ) {
     fun toUserProfile(): UserProfile = UserProfile(
         heightCm = heightCm.takeIf { it.isFinite() }?.coerceIn(100f, 250f) ?: 175.0f,
@@ -25,7 +31,10 @@ data class BackupProfile(
             .takeIf { it.isFinite() && it > 0f }
             ?.coerceIn(0.30f, 1.50f) ?: 0.0f,
         dailyGoal = dailyGoal.coerceIn(1_000, 100_000),
-        appTheme = appTheme
+        appTheme = appTheme,
+        unitSystem = unitSystem,
+        themePalette = themePalette,
+        themeAppearance = themeAppearance
     )
 
     companion object {
@@ -35,7 +44,10 @@ data class BackupProfile(
             isMale = profile.isMale,
             customStrideLengthMeters = profile.customStrideLengthMeters,
             dailyGoal = profile.dailyGoal,
-            appTheme = profile.appTheme
+            appTheme = profile.appTheme,
+            unitSystem = profile.unitSystem,
+            themePalette = profile.themePalette,
+            themeAppearance = profile.themeAppearance
         )
     }
 }
@@ -112,6 +124,9 @@ object BackupSerializer {
             put("customStrideLengthMeters", finiteOrZero(snapshot.profile.customStrideLengthMeters))
             put("dailyGoal", snapshot.profile.dailyGoal)
             put("appTheme", snapshot.profile.appTheme.storageKey)
+            put("unitSystem", snapshot.profile.unitSystem.storageKey)
+            put("themePalette", snapshot.profile.themePalette.storageKey)
+            put("themeAppearance", snapshot.profile.themeAppearance.storageKey)
         }
 
         val dailyArray = JSONArray()
@@ -163,13 +178,27 @@ object BackupSerializer {
 
         val profileObj = json.optJSONObject("profile")
             ?: throw JSONException("Missing profile object")
+        val appTheme = AppTheme.fromStorageValue(profileObj.optString("appTheme", ""))
+        val rawPalette = profileObj.optString("themePalette", "")
+        val rawAppearance = profileObj.optString("themeAppearance", "")
         val profile = BackupProfile(
             heightCm = profileObj.optDouble("heightCm", 175.0).toFloat(),
             weightKg = profileObj.optDouble("weightKg", 70.0).toFloat(),
             isMale = profileObj.optBoolean("isMale", true),
             customStrideLengthMeters = profileObj.optDouble("customStrideLengthMeters", 0.0).toFloat(),
             dailyGoal = profileObj.optInt("dailyGoal", 6000),
-            appTheme = AppTheme.fromStorageValue(profileObj.optString("appTheme", ""))
+            appTheme = appTheme,
+            unitSystem = UnitSystem.fromStorageValue(profileObj.optString("unitSystem", "")),
+            themePalette = if (rawPalette.isNotBlank()) {
+                ThemePalette.fromStorageValue(rawPalette)
+            } else {
+                appTheme.palette
+            },
+            themeAppearance = if (rawAppearance.isNotBlank()) {
+                ThemeAppearance.fromStorageValue(rawAppearance)
+            } else {
+                appTheme.defaultAppearance
+            }
         )
 
         val dailyArray = json.optJSONArray("dailySteps") ?: JSONArray()

@@ -1,6 +1,10 @@
 package com.nordic.stepcounter.domain.backup
 
 import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
+import com.nordic.stepcounter.domain.UnitSystem
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -127,5 +131,57 @@ class BackupCryptoTest {
         assertEquals("2026-11-25", summary.latestDate)
         assertFalse(summary.totalSteps < 3_200L)
         assertEquals(3_200L, summary.totalSteps)
+    }
+
+    @Test
+    fun fromJson_v1BackupWithoutNewProfileFields_defaultsGracefully() {
+        val legacyV1Json = JSONObject(
+            """
+            {
+              "schemaVersion": 1,
+              "exportedAtEpochMs": 1760000000000,
+              "appVersionName": "1.0.0",
+              "profile": {
+                "heightCm": 170.0,
+                "weightKg": 65.0,
+                "isMale": false,
+                "customStrideLengthMeters": 0.0,
+                "dailyGoal": 8000,
+                "appTheme": "gruvbox_light"
+              },
+              "dailySteps": [],
+              "hourlySteps": []
+            }
+            """.trimIndent()
+        )
+
+        val decoded = BackupSerializer.fromJson(legacyV1Json)
+        assertEquals(AppTheme.GRUVBOX_LIGHT, decoded.profile.appTheme)
+        assertEquals(UnitSystem.METRIC, decoded.profile.unitSystem)
+        assertEquals(ThemePalette.GRUVBOX, decoded.profile.themePalette)
+        assertEquals(ThemeAppearance.LIGHT, decoded.profile.themeAppearance)
+    }
+
+    @Test
+    fun toJsonAndFromJson_preservesUnitSystemPaletteAndSystemAppearance() {
+        val snapshot = sampleSnapshot().copy(
+            profile = BackupProfile(
+                heightCm = 180f,
+                weightKg = 75f,
+                isMale = true,
+                customStrideLengthMeters = 0.78f,
+                dailyGoal = 10_000,
+                appTheme = AppTheme.TOKYONIGHT_DARK,
+                unitSystem = UnitSystem.IMPERIAL,
+                themePalette = ThemePalette.TOKYONIGHT,
+                themeAppearance = ThemeAppearance.SYSTEM
+            )
+        )
+
+        val decoded = BackupSerializer.fromJson(BackupSerializer.toJson(snapshot))
+        assertEquals(UnitSystem.IMPERIAL, decoded.profile.unitSystem)
+        assertEquals(ThemePalette.TOKYONIGHT, decoded.profile.themePalette)
+        assertEquals(ThemeAppearance.SYSTEM, decoded.profile.themeAppearance)
+        assertEquals(AppTheme.TOKYONIGHT_DARK, decoded.profile.appTheme)
     }
 }

@@ -94,4 +94,10 @@ interface StepDao {
 
     @Query("SELECT SUM(steps) FROM daily_steps")
     suspend fun getTotalLifetimeSteps(): Long?
+
+    @Query("SELECT SUM(steps) FROM daily_steps")
+    fun getTotalLifetimeStepsFlow(): Flow<Long?>
+
+    @Query("SELECT * FROM daily_steps ORDER BY date ASC")
+    fun getAllDailyRecordsFlow(): Flow<List<DailyStepEntity>>
 }

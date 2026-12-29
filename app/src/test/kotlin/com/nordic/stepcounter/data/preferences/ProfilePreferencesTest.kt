@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.nordic.stepcounter.domain.UnitSystem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -150,5 +151,58 @@ class ProfilePreferencesTest {
         val instance1 = ProfilePreferences.getInstance(context)
         val instance2 = ProfilePreferences.getInstance(context)
         assertSame(instance1, instance2)
+    }
+
+    @Test
+    fun appThemeResolveAndLegacyDerivation_workAcrossAllPalettesAndAppearances() = runTest {
+        assertEquals(AppTheme.NORDIC_DARK, AppTheme.resolve(ThemePalette.NORDIC, ThemeAppearance.DARK, isSystemDark = false))
+        assertEquals(AppTheme.NORDIC_LIGHT, AppTheme.resolve(ThemePalette.NORDIC, ThemeAppearance.LIGHT, isSystemDark = true))
+        assertEquals(AppTheme.GRUVBOX_DARK, AppTheme.resolve(ThemePalette.GRUVBOX, ThemeAppearance.SYSTEM, isSystemDark = true))
+        assertEquals(AppTheme.GRUVBOX_LIGHT, AppTheme.resolve(ThemePalette.GRUVBOX, ThemeAppearance.SYSTEM, isSystemDark = false))
+        assertEquals(AppTheme.CATPPUCCIN_LIGHT, AppTheme.resolve(ThemePalette.CATPPUCCIN, ThemeAppearance.LIGHT, isSystemDark = true))
+        assertEquals(AppTheme.TOKYONIGHT_DARK, AppTheme.resolve(ThemePalette.TOKYONIGHT, ThemeAppearance.SYSTEM, isSystemDark = true))
+
+        // Legacy stored KEY_APP_THEME without new palette/appearance keys preserves exact user theme
+        testDataStore.edit { prefs ->
+            prefs[stringPreferencesKey("key_app_theme")] = AppTheme.CATPPUCCIN_LIGHT.storageKey
+        }
+        val derived = profilePreferences.userProfileFlow.first()
+        assertEquals(AppTheme.CATPPUCCIN_LIGHT, derived.appTheme)
+        assertEquals(ThemePalette.CATPPUCCIN, derived.themePalette)
+        assertEquals(ThemeAppearance.LIGHT, derived.themeAppearance)
+
+        // Updating theme selection persists palette + appearance + compat KEY_APP_THEME
+        profilePreferences.updateThemeSelection(ThemePalette.TOKYONIGHT, ThemeAppearance.SYSTEM)
+        val updated = profilePreferences.userProfileFlow.first()
+        assertEquals(ThemePalette.TOKYONIGHT, updated.themePalette)
+        assertEquals(ThemeAppearance.SYSTEM, updated.themeAppearance)
+        assertEquals(AppTheme.TOKYONIGHT_DARK, updated.appTheme)
+    }
+
+    @Test
+    fun newPreferenceFields_haveSafeDefaultsAndPersistUpdates() = runTest {
+        val initial = profilePreferences.userProfileFlow.first()
+        assertEquals(UnitSystem.METRIC, initial.unitSystem)
+        assertEquals(ThemePalette.NORDIC, initial.themePalette)
+        assertEquals(ThemeAppearance.DARK, initial.themeAppearance)
+        assertTrue(initial.goalNotificationEnabled)
+        assertFalse(initial.lockScreenPrivacyEnabled)
+        assertFalse(initial.autoBackupEnabled)
+        assertEquals("", initial.autoBackupTreeUri)
+        assertEquals("", profilePreferences.lastGoalNotifiedDateFlow.first())
+
+        profilePreferences.updateUnitSystem(UnitSystem.IMPERIAL)
+        profilePreferences.updateGoalNotificationEnabled(false)
+        profilePreferences.updateLockScreenPrivacyEnabled(true)
+        profilePreferences.updateAutoBackupConfig(true, "content://com.android.externalstorage.documents/tree/primary%3ABackups")
+        profilePreferences.updateLastGoalNotifiedDate("2026-11-20")
+
+        val updated = profilePreferences.userProfileFlow.first()
+        assertEquals(UnitSystem.IMPERIAL, updated.unitSystem)
+        assertFalse(updated.goalNotificationEnabled)
+        assertTrue(updated.lockScreenPrivacyEnabled)
+        assertTrue(updated.autoBackupEnabled)
+        assertEquals("content://com.android.externalstorage.documents/tree/primary%3ABackups", updated.autoBackupTreeUri)
+        assertEquals("2026-11-20", profilePreferences.lastGoalNotifiedDateFlow.first())
     }
 }

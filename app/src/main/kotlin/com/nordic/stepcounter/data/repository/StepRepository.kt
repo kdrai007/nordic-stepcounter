@@ -10,13 +10,17 @@ import com.nordic.stepcounter.data.local.StepDao
 import com.nordic.stepcounter.data.local.StepDatabase
 import com.nordic.stepcounter.data.preferences.AppTheme
 import com.nordic.stepcounter.data.preferences.ProfilePreferences
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
 import com.nordic.stepcounter.data.preferences.UserProfile
 import com.nordic.stepcounter.domain.StepCalculationEngine
 import com.nordic.stepcounter.domain.StepDeltaProcessor
+import com.nordic.stepcounter.domain.UnitSystem
 import com.nordic.stepcounter.domain.backup.BackupDailyStep
 import com.nordic.stepcounter.domain.backup.BackupHourlyStep
 import com.nordic.stepcounter.domain.backup.BackupProfile
 import com.nordic.stepcounter.domain.backup.BackupSnapshot
+import com.nordic.stepcounter.domain.backup.CsvExporter
 import com.nordic.stepcounter.domain.backup.RestoreStats
 import com.nordic.stepcounter.domain.backup.StepBackupMerger
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +55,11 @@ class StepRepository(
     val dailyGoalFlow: Flow<Int> = preferences.dailyGoalFlow
     val appThemeFlow: Flow<AppTheme> = preferences.appThemeFlow
     val lastBackupTimestampFlow: Flow<Long> = preferences.lastBackupTimestampFlow
+    val lastGoalNotifiedDateFlow: Flow<String> = preferences.lastGoalNotifiedDateFlow
+    val totalLifetimeStepsFlow: Flow<Long> = stepDao.getTotalLifetimeStepsFlow()
+        .map { it ?: 0L }
+        .distinctUntilChanged()
+    val allDailyRecordsFlow: Flow<List<DailyStepEntity>> = stepDao.getAllDailyRecordsFlow()
 
     fun getDailyRecordFlow(date: String): Flow<DailyStepEntity?> =
         stepDao.getDailyRecord(date)
@@ -196,7 +205,17 @@ class StepRepository(
         val strideMeters = profile.effectiveStrideLengthMeters
         val distanceMeters = StepCalculationEngine.calculateDistanceKm(newTotalSteps, strideMeters) * 1000f
         val caloriesKcal = StepCalculationEngine.calculateCaloriesKcal(newTotalSteps, profile.weightKg, strideMeters)
-        val activeDurationSeconds = StepCalculationEngine.calculateActiveSeconds(newTotalSteps)
+        val isReboot = currentBootCount >= 0 &&
+            sensorState.lastBootCount >= 0 &&
+            currentBootCount != sensorState.lastBootCount
+        val baseActiveSeconds = existingDaily?.activeDurationSeconds ?: 0L
+        val deltaActiveSeconds = computeDeltaActiveSeconds(
+            deltaSteps = deltaResult.stepsToAdd,
+            eventTimeMillis = eventTimeMillis,
+            lastEventTimestampMs = sensorState.lastEventTimestampMs,
+            isSameDate = sensorState.lastRecordedDate == resolvedDate && !isReboot
+        )
+        val activeDurationSeconds = if (newTotalSteps == 0) 0L else baseActiveSeconds + deltaActiveSeconds
 
         val updatedDaily = DailyStepEntity(
             date = resolvedDate,
@@ -300,7 +319,11 @@ class StepRepository(
             }
             val distanceMeters = StepCalculationEngine.calculateDistanceKm(todayRecord.steps, strideMeters) * 1000f
             val caloriesKcal = StepCalculationEngine.calculateCaloriesKcal(todayRecord.steps, safeWeight, strideMeters)
-            val activeDurationSeconds = StepCalculationEngine.calculateActiveSeconds(todayRecord.steps)
+            val activeDurationSeconds = if (todayRecord.activeDurationSeconds > 0L || todayRecord.steps == 0) {
+                todayRecord.activeDurationSeconds
+            } else {
+                StepCalculationEngine.calculateActiveSeconds(todayRecord.steps)
+            }
             stepDao.upsertDaily(
                 todayRecord.copy(
                     distanceMeters = distanceMeters,
@@ -313,6 +336,39 @@ class StepRepository(
 
     suspend fun updateAppTheme(theme: AppTheme) {
         preferences.updateAppTheme(theme)
+    }
+
+    suspend fun updateUnitSystem(unitSystem: UnitSystem) {
+        preferences.updateUnitSystem(unitSystem)
+    }
+
+    suspend fun updateThemeSelection(palette: ThemePalette, appearance: ThemeAppearance) {
+        preferences.updateThemeSelection(palette, appearance)
+    }
+
+    suspend fun updateGoalNotificationEnabled(enabled: Boolean) {
+        preferences.updateGoalNotificationEnabled(enabled)
+    }
+
+    suspend fun updateLockScreenPrivacyEnabled(enabled: Boolean) {
+        preferences.updateLockScreenPrivacyEnabled(enabled)
+    }
+
+    suspend fun updateAutoBackupConfig(enabled: Boolean, treeUri: String) {
+        preferences.updateAutoBackupConfig(enabled, treeUri)
+    }
+
+    suspend fun markGoalNotifiedDate(date: String) {
+        preferences.updateLastGoalNotifiedDate(date)
+    }
+
+    suspend fun generateCsvExport(unitSystem: UnitSystem? = null): String {
+        val (daily, resolvedUnitSystem) = sensorMutex.withLock {
+            val records = stepDao.getAllDailyRecordsDirect()
+            val effectiveUnit = unitSystem ?: preferences.userProfileFlow.first().unitSystem
+            records to effectiveUnit
+        }
+        return CsvExporter.exportDailyCsv(daily, resolvedUnitSystem)
     }
 
     /**
@@ -404,9 +460,31 @@ class StepRepository(
         private const val INSTALLATION_ID_FILENAME = "nordic_sensor_install_id"
         private const val MAX_FUTURE_TIMESTAMP_SKEW_NANOS = 60_000_000_000L
         private const val MAX_PAST_TIMESTAMP_AGE_NANOS = 30L * 24L * 3600L * 1_000_000_000L
+        private const val MAX_REALISTIC_CADENCE_SPM = 180L
+        private const val MIN_REALISTIC_CADENCE_SPM = 50L
 
         @Volatile
         private var INSTANCE: StepRepository? = null
+
+        internal fun computeDeltaActiveSeconds(
+            deltaSteps: Int,
+            eventTimeMillis: Long,
+            lastEventTimestampMs: Long,
+            isSameDate: Boolean
+        ): Long {
+            if (deltaSteps <= 0) return 0L
+            val hasValidSameDayInterval = isSameDate &&
+                lastEventTimestampMs > 0L &&
+                eventTimeMillis > lastEventTimestampMs
+            if (!hasValidSameDayInterval) {
+                return StepCalculationEngine.calculateActiveSeconds(deltaSteps)
+            }
+            val deltaMs = eventTimeMillis - lastEventTimestampMs
+            val elapsedSeconds = (deltaMs + 500L) / 1000L
+            val minSeconds = (deltaSteps.toLong() * 60L) / MAX_REALISTIC_CADENCE_SPM
+            val maxSeconds = maxOf(minSeconds, (deltaSteps.toLong() * 60L) / MIN_REALISTIC_CADENCE_SPM)
+            return elapsedSeconds.coerceIn(minSeconds, maxSeconds)
+        }
 
         fun resolveEventTimeMillis(
             eventTimestampNanos: Long,

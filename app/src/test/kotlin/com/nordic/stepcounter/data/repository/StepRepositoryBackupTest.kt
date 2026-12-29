@@ -10,6 +10,9 @@ import com.nordic.stepcounter.data.local.SensorStateEntity
 import com.nordic.stepcounter.data.local.StepDatabase
 import com.nordic.stepcounter.data.preferences.AppTheme
 import com.nordic.stepcounter.data.preferences.ProfilePreferences
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
+import com.nordic.stepcounter.domain.UnitSystem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -92,7 +95,8 @@ class StepRepositoryBackupTest {
     fun captureAndRestoreBackup_mergesStepsAndNeverTouchesSensorState() = runTest {
         sourcePrefs.updatePhysicalProfile(182f, 78f, isMale = true, customStrideLengthMeters = 0.77f)
         sourcePrefs.updateDailyGoal(9500)
-        sourcePrefs.updateAppTheme(AppTheme.GRUVBOX_DARK)
+        sourcePrefs.updateThemeSelection(ThemePalette.GRUVBOX, ThemeAppearance.SYSTEM)
+        sourcePrefs.updateUnitSystem(UnitSystem.IMPERIAL)
         sourceDb.stepDao().upsertDaily(
             DailyStepEntity("2026-11-24", 8200, 6314f, 295.5f, 4920L, 9500)
         )
@@ -138,6 +142,9 @@ class StepRepositoryBackupTest {
         val restoredProfile = targetRepo.userProfileFlow.first()
         assertEquals(9500, restoredProfile.dailyGoal)
         assertEquals(AppTheme.GRUVBOX_DARK, restoredProfile.appTheme)
+        assertEquals(ThemePalette.GRUVBOX, restoredProfile.themePalette)
+        assertEquals(ThemeAppearance.SYSTEM, restoredProfile.themeAppearance)
+        assertEquals(UnitSystem.IMPERIAL, restoredProfile.unitSystem)
         assertEquals(0.77f, restoredProfile.customStrideLengthMeters, 0.001f)
 
         val targetSensorAfter = targetRepo.getSensorStateDirect()

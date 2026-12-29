@@ -175,6 +175,10 @@ class StepDaoTest {
 
         val totalSteps = stepDao.getTotalLifetimeSteps()
         assertEquals(20000L, totalSteps)
+        assertEquals(20000L, stepDao.getTotalLifetimeStepsFlow().first())
+
+        val allAsc = stepDao.getAllDailyRecordsFlow().first()
+        assertEquals(listOf("2026-11-08", "2026-11-09", "2026-11-10"), allAsc.map { it.date })
     }
 
     @Test

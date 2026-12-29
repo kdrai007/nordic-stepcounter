@@ -10,7 +10,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.nordic.stepcounter.data.local.DailyStepEntity
 import com.nordic.stepcounter.data.local.StepDatabase
+import com.nordic.stepcounter.data.preferences.AppTheme
 import com.nordic.stepcounter.data.preferences.ProfilePreferences
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
+import com.nordic.stepcounter.domain.UnitSystem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -354,5 +358,94 @@ class StepRepositoryTest {
 
         val nextRecord = repository.processHardwareSensorReading(Int.MAX_VALUE.toLong() + 5100L, "2026-11-10", 10)
         assertEquals(Int.MAX_VALUE, nextRecord.steps)
+    }
+
+    @Test
+    fun activeDuration_accumulatesRealElapsedSecondsAndClampsOutliers() = runTest {
+        // Baseline at t = 0s
+        fakeNowMillis = 1_700_000_000_000L
+        repository.processHardwareSensorReading(1000L, "2026-11-10", 8)
+
+        // Brisk walk: +150 steps in 60s (150 spm, within [50, 180] spm -> exact 60s)
+        fakeNowMillis += 60_000L
+        val r1 = repository.processHardwareSensorReading(1150L, "2026-11-10", 8)
+        assertEquals(150, r1.steps)
+        assertEquals(60L, r1.activeDurationSeconds)
+
+        // Long idle gap: 1 hour (3600s) passes, then user walks +100 steps
+        // Max realistic walking time for 100 steps at 50 spm = 120s (not 3600s!)
+        fakeNowMillis += 3_600_000L
+        val r2 = repository.processHardwareSensorReading(1250L, "2026-11-10", 9)
+        assertEquals(250, r2.steps)
+        assertEquals(180L, r2.activeDurationSeconds) // 60 + 120
+
+        // Implausibly fast batch burst: +180 steps in 5s
+        // Min realistic duration at 180 spm = 60s
+        fakeNowMillis += 5_000L
+        val r3 = repository.processHardwareSensorReading(1430L, "2026-11-10", 9)
+        assertEquals(430, r3.steps)
+        assertEquals(240L, r3.activeDurationSeconds) // 180 + 60
+
+        // Next day first step delta falls back to StepCalculationEngine.calculateActiveSeconds(100) = 60s
+        fakeNowMillis += 86_400_000L
+        val nextDay = repository.processHardwareSensorReading(1530L, "2026-11-11", 8)
+        assertEquals(100, nextDay.steps)
+        assertEquals(60L, nextDay.activeDurationSeconds)
+    }
+
+    @Test
+    fun updatePhysicalProfile_preservesAccumulatedActiveDuration() = runTest {
+        val today = LocalDate.now(ZoneOffset.UTC).toString()
+        database.stepDao().upsertDaily(
+            DailyStepEntity(
+                date = today,
+                steps = 1000,
+                distanceMeters = 720f,
+                caloriesKcal = 30f,
+                activeDurationSeconds = 480L,
+                goalSteps = 6000
+            )
+        )
+
+        repository.updatePhysicalProfile(180f, 80f, isMale = true, customStrideLengthMeters = 0.80f)
+        val updated = repository.getDailyRecordDirect(today)
+        assertEquals(480L, updated?.activeDurationSeconds)
+    }
+
+    @Test
+    fun repository_exposesNewPreferenceSettersFlowsAndCsvExport() = runTest {
+        assertEquals(0L, repository.totalLifetimeStepsFlow.first())
+        assertTrue(repository.allDailyRecordsFlow.first().isEmpty())
+        assertEquals("", repository.lastGoalNotifiedDateFlow.first())
+
+        repository.updateUnitSystem(UnitSystem.IMPERIAL)
+        repository.updateThemeSelection(ThemePalette.GRUVBOX, ThemeAppearance.SYSTEM)
+        repository.updateGoalNotificationEnabled(false)
+        repository.updateLockScreenPrivacyEnabled(true)
+        repository.updateAutoBackupConfig(true, "content://tree/backups")
+        repository.markGoalNotifiedDate("2026-11-20")
+
+        val profile = repository.userProfileFlow.first()
+        assertEquals(UnitSystem.IMPERIAL, profile.unitSystem)
+        assertEquals(ThemePalette.GRUVBOX, profile.themePalette)
+        assertEquals(ThemeAppearance.SYSTEM, profile.themeAppearance)
+        assertEquals(AppTheme.GRUVBOX_DARK, profile.appTheme)
+        assertFalse(profile.goalNotificationEnabled)
+        assertTrue(profile.lockScreenPrivacyEnabled)
+        assertTrue(profile.autoBackupEnabled)
+        assertEquals("content://tree/backups", profile.autoBackupTreeUri)
+        assertEquals("2026-11-20", repository.lastGoalNotifiedDateFlow.first())
+
+        database.stepDao().upsertDaily(DailyStepEntity("2026-11-19", 5000, 3750f, 157.5f, 3000L, 6000))
+        database.stepDao().upsertDaily(DailyStepEntity("2026-11-20", 8000, 6000f, 252.0f, 4800L, 6000))
+
+        assertEquals(13000L, repository.totalLifetimeStepsFlow.first())
+        assertEquals(2, repository.allDailyRecordsFlow.first().size)
+
+        val csv = repository.generateCsvExport()
+        val lines = csv.split("\r\n")
+        assertEquals(3, lines.size)
+        assertTrue(lines[1].contains(",mi,"))
+        assertTrue(lines[2].startsWith("2026-11-20,8000,6000,"))
     }
 }

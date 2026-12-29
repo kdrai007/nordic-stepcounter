@@ -12,12 +12,44 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.nordic.stepcounter.domain.StepCalculationEngine
+import com.nordic.stepcounter.domain.UnitSystem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+
+enum class ThemePalette(val storageKey: String) {
+    NORDIC("nordic"),
+    GRUVBOX("gruvbox"),
+    CATPPUCCIN("catppuccin"),
+    TOKYONIGHT("tokyonight");
+
+    companion object {
+        fun fromStorageValue(raw: String?): ThemePalette {
+            if (raw.isNullOrBlank()) return NORDIC
+            return entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) }
+                ?: entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                ?: NORDIC
+        }
+    }
+}
+
+enum class ThemeAppearance(val storageKey: String) {
+    SYSTEM("system"),
+    DARK("dark"),
+    LIGHT("light");
+
+    companion object {
+        fun fromStorageValue(raw: String?): ThemeAppearance {
+            if (raw.isNullOrBlank()) return DARK
+            return entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) }
+                ?: entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                ?: DARK
+        }
+    }
+}
 
 enum class AppTheme(val storageKey: String) {
     NORDIC_DARK("nordic_dark"),
@@ -29,12 +61,44 @@ enum class AppTheme(val storageKey: String) {
     TOKYONIGHT_DARK("tokyonight_dark"),
     TOKYONIGHT_LIGHT("tokyonight_light");
 
+    val palette: ThemePalette
+        get() = when (this) {
+            NORDIC_DARK, NORDIC_LIGHT -> ThemePalette.NORDIC
+            GRUVBOX_DARK, GRUVBOX_LIGHT -> ThemePalette.GRUVBOX
+            CATPPUCCIN_DARK, CATPPUCCIN_LIGHT -> ThemePalette.CATPPUCCIN
+            TOKYONIGHT_DARK, TOKYONIGHT_LIGHT -> ThemePalette.TOKYONIGHT
+        }
+
+    val defaultAppearance: ThemeAppearance
+        get() = when (this) {
+            NORDIC_DARK, GRUVBOX_DARK, CATPPUCCIN_DARK, TOKYONIGHT_DARK -> ThemeAppearance.DARK
+            NORDIC_LIGHT, GRUVBOX_LIGHT, CATPPUCCIN_LIGHT, TOKYONIGHT_LIGHT -> ThemeAppearance.LIGHT
+        }
+
     companion object {
         fun fromStorageValue(raw: String?): AppTheme {
             if (raw.isNullOrBlank()) return NORDIC_DARK
             return entries.firstOrNull { it.storageKey == raw }
                 ?: entries.firstOrNull { it.name == raw }
                 ?: NORDIC_DARK
+        }
+
+        fun resolve(
+            palette: ThemePalette,
+            appearance: ThemeAppearance,
+            isSystemDark: Boolean
+        ): AppTheme {
+            val useDark = when (appearance) {
+                ThemeAppearance.SYSTEM -> isSystemDark
+                ThemeAppearance.DARK -> true
+                ThemeAppearance.LIGHT -> false
+            }
+            return when (palette) {
+                ThemePalette.NORDIC -> if (useDark) NORDIC_DARK else NORDIC_LIGHT
+                ThemePalette.GRUVBOX -> if (useDark) GRUVBOX_DARK else GRUVBOX_LIGHT
+                ThemePalette.CATPPUCCIN -> if (useDark) CATPPUCCIN_DARK else CATPPUCCIN_LIGHT
+                ThemePalette.TOKYONIGHT -> if (useDark) TOKYONIGHT_DARK else TOKYONIGHT_LIGHT
+            }
         }
     }
 }
@@ -45,7 +109,14 @@ data class UserProfile(
     val isMale: Boolean = true,
     val customStrideLengthMeters: Float = 0.0f,
     val dailyGoal: Int = 6000,
-    val appTheme: AppTheme = AppTheme.NORDIC_DARK
+    val appTheme: AppTheme = AppTheme.NORDIC_DARK,
+    val unitSystem: UnitSystem = UnitSystem.METRIC,
+    val themePalette: ThemePalette = appTheme.palette,
+    val themeAppearance: ThemeAppearance = appTheme.defaultAppearance,
+    val goalNotificationEnabled: Boolean = true,
+    val lockScreenPrivacyEnabled: Boolean = false,
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupTreeUri: String = ""
 ) {
     val effectiveStrideLengthMeters: Float
         get() = if (customStrideLengthMeters > 0f) {
@@ -80,6 +151,15 @@ class ProfilePreferences(
         val KEY_APP_THEME = stringPreferencesKey("key_app_theme")
         val KEY_LAST_BACKUP_TIMESTAMP_MS = longPreferencesKey("key_last_backup_timestamp_ms")
 
+        val KEY_UNIT_SYSTEM = stringPreferencesKey("key_unit_system")
+        val KEY_THEME_PALETTE = stringPreferencesKey("key_theme_palette")
+        val KEY_THEME_APPEARANCE = stringPreferencesKey("key_theme_appearance")
+        val KEY_GOAL_NOTIFICATION_ENABLED = booleanPreferencesKey("key_goal_notification_enabled")
+        val KEY_LOCK_SCREEN_PRIVACY_ENABLED = booleanPreferencesKey("key_lock_screen_privacy_enabled")
+        val KEY_AUTO_BACKUP_ENABLED = booleanPreferencesKey("key_auto_backup_enabled")
+        val KEY_AUTO_BACKUP_TREE_URI = stringPreferencesKey("key_auto_backup_tree_uri")
+        val KEY_LAST_GOAL_NOTIFIED_DATE = stringPreferencesKey("key_last_goal_notified_date")
+
         // Legacy v1 keys migrated once into Room SensorStateEntity
         val KEY_IS_PAUSED = booleanPreferencesKey("key_is_paused")
         val KEY_LAST_SENSOR_STEP_VALUE = longPreferencesKey("key_last_sensor_step_value")
@@ -95,13 +175,35 @@ class ProfilePreferences(
             }
         }
         .map { preferences ->
+            val appTheme = AppTheme.fromStorageValue(preferences[PreferencesKeys.KEY_APP_THEME])
+            val storedPalette = preferences[PreferencesKeys.KEY_THEME_PALETTE]
+            val storedAppearance = preferences[PreferencesKeys.KEY_THEME_APPEARANCE]
+
+            val themePalette = if (storedPalette != null) {
+                ThemePalette.fromStorageValue(storedPalette)
+            } else {
+                appTheme.palette
+            }
+            val themeAppearance = if (storedAppearance != null) {
+                ThemeAppearance.fromStorageValue(storedAppearance)
+            } else {
+                appTheme.defaultAppearance
+            }
+
             UserProfile(
                 heightCm = preferences[PreferencesKeys.KEY_HEIGHT_CM] ?: 175.0f,
                 weightKg = preferences[PreferencesKeys.KEY_WEIGHT_KG] ?: 70.0f,
                 isMale = preferences[PreferencesKeys.KEY_IS_MALE] ?: true,
                 customStrideLengthMeters = preferences[PreferencesKeys.KEY_CUSTOM_STRIDE_METERS] ?: 0.0f,
                 dailyGoal = preferences[PreferencesKeys.KEY_DAILY_GOAL] ?: 6000,
-                appTheme = AppTheme.fromStorageValue(preferences[PreferencesKeys.KEY_APP_THEME])
+                appTheme = appTheme,
+                unitSystem = UnitSystem.fromStorageValue(preferences[PreferencesKeys.KEY_UNIT_SYSTEM]),
+                themePalette = themePalette,
+                themeAppearance = themeAppearance,
+                goalNotificationEnabled = preferences[PreferencesKeys.KEY_GOAL_NOTIFICATION_ENABLED] ?: true,
+                lockScreenPrivacyEnabled = preferences[PreferencesKeys.KEY_LOCK_SCREEN_PRIVACY_ENABLED] ?: false,
+                autoBackupEnabled = preferences[PreferencesKeys.KEY_AUTO_BACKUP_ENABLED] ?: false,
+                autoBackupTreeUri = preferences[PreferencesKeys.KEY_AUTO_BACKUP_TREE_URI] ?: ""
             )
         }
 
@@ -117,6 +219,19 @@ class ProfilePreferences(
         }
         .map { preferences ->
             preferences[PreferencesKeys.KEY_LAST_BACKUP_TIMESTAMP_MS] ?: 0L
+        }
+        .distinctUntilChanged()
+
+    val lastGoalNotifiedDateFlow: Flow<String> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.KEY_LAST_GOAL_NOTIFIED_DATE] ?: ""
         }
         .distinctUntilChanged()
 
@@ -143,6 +258,48 @@ class ProfilePreferences(
     suspend fun updateAppTheme(theme: AppTheme) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.KEY_APP_THEME] = theme.storageKey
+            preferences.remove(PreferencesKeys.KEY_THEME_PALETTE)
+            preferences.remove(PreferencesKeys.KEY_THEME_APPEARANCE)
+        }
+    }
+
+    suspend fun updateUnitSystem(unitSystem: UnitSystem) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_UNIT_SYSTEM] = unitSystem.storageKey
+        }
+    }
+
+    suspend fun updateThemeSelection(palette: ThemePalette, appearance: ThemeAppearance) {
+        val compatTheme = AppTheme.resolve(palette, appearance, isSystemDark = true)
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_THEME_PALETTE] = palette.storageKey
+            preferences[PreferencesKeys.KEY_THEME_APPEARANCE] = appearance.storageKey
+            preferences[PreferencesKeys.KEY_APP_THEME] = compatTheme.storageKey
+        }
+    }
+
+    suspend fun updateGoalNotificationEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_GOAL_NOTIFICATION_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateLockScreenPrivacyEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_LOCK_SCREEN_PRIVACY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateAutoBackupConfig(enabled: Boolean, treeUri: String) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_AUTO_BACKUP_ENABLED] = enabled
+            preferences[PreferencesKeys.KEY_AUTO_BACKUP_TREE_URI] = treeUri
+        }
+    }
+
+    suspend fun updateLastGoalNotifiedDate(date: String) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_LAST_GOAL_NOTIFIED_DATE] = date
         }
     }
 
@@ -161,6 +318,11 @@ class ProfilePreferences(
             0.0f
         }
         val safeGoal = profile.dailyGoal.coerceIn(1_000, 100_000)
+        val compatTheme = AppTheme.resolve(
+            palette = profile.themePalette,
+            appearance = profile.themeAppearance,
+            isSystemDark = profile.appTheme.defaultAppearance == ThemeAppearance.DARK
+        )
 
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.KEY_HEIGHT_CM] = safeHeight
@@ -168,7 +330,10 @@ class ProfilePreferences(
             preferences[PreferencesKeys.KEY_IS_MALE] = profile.isMale
             preferences[PreferencesKeys.KEY_CUSTOM_STRIDE_METERS] = safeCustomStride
             preferences[PreferencesKeys.KEY_DAILY_GOAL] = safeGoal
-            preferences[PreferencesKeys.KEY_APP_THEME] = profile.appTheme.storageKey
+            preferences[PreferencesKeys.KEY_APP_THEME] = compatTheme.storageKey
+            preferences[PreferencesKeys.KEY_UNIT_SYSTEM] = profile.unitSystem.storageKey
+            preferences[PreferencesKeys.KEY_THEME_PALETTE] = profile.themePalette.storageKey
+            preferences[PreferencesKeys.KEY_THEME_APPEARANCE] = profile.themeAppearance.storageKey
         }
     }
 
