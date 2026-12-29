@@ -37,11 +37,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.nordic.stepcounter.R
 import com.nordic.stepcounter.domain.StepCalculationEngine
+import com.nordic.stepcounter.domain.UnitSystem
 import com.nordic.stepcounter.ui.theme.LocalStepPalette
 import kotlin.math.roundToInt
 
 internal const val MIN_STRIDE_METERS = 0.30f
 internal const val MAX_STRIDE_METERS = 1.50f
+private const val METERS_PER_FOOT = 0.3048f
 
 internal data class MeasuredStrideResult(
     val strideMeters: Float,
@@ -51,18 +53,32 @@ internal data class MeasuredStrideResult(
 internal fun roundStride(value: Float): Float = (value * 100f).roundToInt() / 100f
 
 internal fun computeMeasuredStride(
-    distanceMetersText: String,
-    stepsText: String
+    distanceText: String,
+    stepsText: String,
+    unitSystem: UnitSystem
 ): MeasuredStrideResult? {
-    val normalizedDistance = distanceMetersText.trim().replace(',', '.')
-    val distance = normalizedDistance.toFloatOrNull() ?: return null
+    val normalizedDistance = distanceText.trim().replace(',', '.')
+    val rawDistance = normalizedDistance.toFloatOrNull() ?: return null
     val steps = stepsText.trim().toIntOrNull() ?: return null
-    if (!distance.isFinite() || distance <= 0f || steps <= 0) return null
-    val raw = distance / steps.toFloat()
+    if (!rawDistance.isFinite() || rawDistance <= 0f || steps <= 0) return null
+    val distanceMeters = when (unitSystem) {
+        UnitSystem.METRIC -> rawDistance
+        UnitSystem.IMPERIAL -> rawDistance * METERS_PER_FOOT
+    }
+    val raw = distanceMeters / steps.toFloat()
     val clamped = roundStride(raw).coerceIn(MIN_STRIDE_METERS, MAX_STRIDE_METERS)
     val wasClamped = raw < MIN_STRIDE_METERS || raw > MAX_STRIDE_METERS
     return MeasuredStrideResult(strideMeters = clamped, wasClamped = wasClamped)
 }
+
+internal fun computeMeasuredStride(
+    distanceMetersText: String,
+    stepsText: String
+): MeasuredStrideResult? = computeMeasuredStride(
+    distanceText = distanceMetersText,
+    stepsText = stepsText,
+    unitSystem = UnitSystem.METRIC
+)
 
 internal fun computeMeasuredStrideMeters(
     distanceMetersText: String,
@@ -76,9 +92,11 @@ internal fun CalibrationDialog(
     initialIsMale: Boolean,
     initialCustomStrideMeters: Float,
     onDismiss: () -> Unit,
-    onSave: (heightCm: Float, weightKg: Float, isMale: Boolean, customStrideMeters: Float) -> Unit
+    onSave: (heightCm: Float, weightKg: Float, isMale: Boolean, customStrideMeters: Float) -> Unit,
+    unitSystem: UnitSystem = UnitSystem.METRIC
 ) {
     val palette = LocalStepPalette.current
+    val isImperial = unitSystem == UnitSystem.IMPERIAL
     var editHeight by rememberSaveable { mutableFloatStateOf(initialHeightCm) }
     var editWeight by rememberSaveable { mutableFloatStateOf(initialWeightKg) }
     var editIsMale by rememberSaveable { mutableStateOf(initialIsMale) }
@@ -88,7 +106,7 @@ internal fun CalibrationDialog(
     var measureDistanceText by rememberSaveable { mutableStateOf("") }
     var measureStepsText by rememberSaveable { mutableStateOf("") }
 
-    val measuredResult = computeMeasuredStride(measureDistanceText, measureStepsText)
+    val measuredResult = computeMeasuredStride(measureDistanceText, measureStepsText, unitSystem)
     val hasMeasureInput = measureDistanceText.isNotBlank() && measureStepsText.isNotBlank()
 
     AlertDialog(
@@ -132,84 +150,133 @@ internal fun CalibrationDialog(
 
                 // Height adjustment
                 Column {
+                    val heightLabel = if (isImperial) {
+                        val (feet, inches) = StepCalculationEngine.cmToFeetInches(editHeight)
+                        stringResource(R.string.dialog_height_label_imperial, feet, inches)
+                    } else {
+                        stringResource(R.string.dialog_height_label, editHeight.toInt())
+                    }
                     Text(
-                        stringResource(R.string.dialog_height_label, editHeight.toInt()),
+                        heightLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.mutedText
                     )
                     Spacer(modifier = Modifier.height(4.dp))
+                    fun adjustHeightInches(deltaInches: Int) {
+                        val (feet, inches) = StepCalculationEngine.cmToFeetInches(editHeight)
+                        val totalInches = (feet * 12 + inches + deltaInches).coerceAtLeast(39)
+                        editHeight = StepCalculationEngine.feetInchesToCm(totalInches / 12, totalInches % 12)
+                            .coerceIn(100f, 250f)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { editHeight = (editHeight - 5f).coerceAtLeast(100f) },
+                            onClick = {
+                                if (isImperial) adjustHeightInches(-6)
+                                else editHeight = (editHeight - 5f).coerceAtLeast(100f)
+                            },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                         ) {
-                            Text("-5", color = palette.primaryText, maxLines = 1)
+                            Text(if (isImperial) "-6\"" else "-5", color = palette.primaryText, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = { editHeight = (editHeight - 1f).coerceAtLeast(100f) },
+                            onClick = {
+                                if (isImperial) adjustHeightInches(-1)
+                                else editHeight = (editHeight - 1f).coerceAtLeast(100f)
+                            },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                         ) {
-                            Text("-1", color = palette.primaryText, maxLines = 1)
+                            Text(if (isImperial) "-1\"" else "-1", color = palette.primaryText, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = { editHeight = (editHeight + 1f).coerceAtMost(250f) },
+                            onClick = {
+                                if (isImperial) adjustHeightInches(1)
+                                else editHeight = (editHeight + 1f).coerceAtMost(250f)
+                            },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                         ) {
-                            Text("+1", color = palette.primaryText, maxLines = 1)
+                            Text(if (isImperial) "+1\"" else "+1", color = palette.primaryText, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = { editHeight = (editHeight + 5f).coerceAtMost(250f) },
+                            onClick = {
+                                if (isImperial) adjustHeightInches(6)
+                                else editHeight = (editHeight + 5f).coerceAtMost(250f)
+                            },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                         ) {
-                            Text("+5", color = palette.primaryText, maxLines = 1)
+                            Text(if (isImperial) "+6\"" else "+5", color = palette.primaryText, maxLines = 1)
                         }
                     }
                 }
 
                 // Weight adjustment
                 Column {
+                    val weightLabel = if (isImperial) {
+                        stringResource(
+                            R.string.dialog_weight_label_imperial,
+                            StepCalculationEngine.kgToLbs(editWeight).roundToInt()
+                        )
+                    } else {
+                        stringResource(R.string.dialog_weight_label, editWeight.toInt())
+                    }
                     Text(
-                        stringResource(R.string.dialog_weight_label, editWeight.toInt()),
+                        weightLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.mutedText
                     )
                     Spacer(modifier = Modifier.height(4.dp))
+                    fun adjustWeightLbs(deltaLbs: Int) {
+                        val currentLbs = StepCalculationEngine.kgToLbs(editWeight).roundToInt()
+                        val nextLbs = (currentLbs + deltaLbs).coerceAtLeast(66)
+                        editWeight = StepCalculationEngine.lbsToKg(nextLbs.toFloat()).coerceIn(30f, 250f)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { editWeight = (editWeight - 5f).coerceAtLeast(30f) },
+                            onClick = {
+                                if (isImperial) adjustWeightLbs(-5)
+                                else editWeight = (editWeight - 5f).coerceAtLeast(30f)
+                            },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                         ) {
                             Text("-5", color = palette.primaryText, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = { editWeight = (editWeight - 1f).coerceAtLeast(30f) },
+                            onClick = {
+                                if (isImperial) adjustWeightLbs(-1)
+                                else editWeight = (editWeight - 1f).coerceAtLeast(30f)
+                            },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                         ) {
                             Text("-1", color = palette.primaryText, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = { editWeight = (editWeight + 1f).coerceAtMost(250f) },
+                            onClick = {
+                                if (isImperial) adjustWeightLbs(1)
+                                else editWeight = (editWeight + 1f).coerceAtMost(250f)
+                            },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                         ) {
                             Text("+1", color = palette.primaryText, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = { editWeight = (editWeight + 5f).coerceAtMost(250f) },
+                            onClick = {
+                                if (isImperial) adjustWeightLbs(5)
+                                else editWeight = (editWeight + 5f).coerceAtMost(250f)
+                            },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                         ) {
@@ -221,12 +288,20 @@ internal fun CalibrationDialog(
                 // Custom Stride adjustment (rounded cleanly to 2 decimal places)
                 Column {
                     val computedStride = StepCalculationEngine.calculateDefaultStrideLengthMeters(editHeight, editIsMale)
+                    val strideLabel = when {
+                        editCustomStride > 0f && isImperial -> stringResource(
+                            R.string.dialog_custom_stride_label_imperial,
+                            StepCalculationEngine.metersToInches(editCustomStride)
+                        )
+                        editCustomStride > 0f -> stringResource(R.string.dialog_custom_stride_label, editCustomStride)
+                        isImperial -> stringResource(
+                            R.string.dialog_estimated_stride_label_imperial,
+                            StepCalculationEngine.metersToInches(computedStride)
+                        )
+                        else -> stringResource(R.string.dialog_estimated_stride_label, computedStride)
+                    }
                     Text(
-                        text = if (editCustomStride > 0f) {
-                            stringResource(R.string.dialog_custom_stride_label, editCustomStride)
-                        } else {
-                            stringResource(R.string.dialog_estimated_stride_label, computedStride)
-                        },
+                        text = strideLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.mutedText
                     )
@@ -314,7 +389,13 @@ internal fun CalibrationDialog(
                                         singleLine = true,
                                         label = {
                                             Text(
-                                                text = stringResource(R.string.stride_measure_distance_label),
+                                                text = stringResource(
+                                                    if (isImperial) {
+                                                        R.string.stride_measure_distance_label_imperial
+                                                    } else {
+                                                        R.string.stride_measure_distance_label
+                                                    }
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall
                                             )
                                         },
@@ -343,18 +424,26 @@ internal fun CalibrationDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val measuredText = when {
+                                            isImperial && measuredResult.wasClamped -> stringResource(
+                                                R.string.stride_measure_clamped_imperial,
+                                                StepCalculationEngine.metersToInches(measuredResult.strideMeters)
+                                            )
+                                            isImperial -> stringResource(
+                                                R.string.stride_measure_result_imperial,
+                                                StepCalculationEngine.metersToInches(measuredResult.strideMeters)
+                                            )
+                                            measuredResult.wasClamped -> stringResource(
+                                                R.string.stride_measure_clamped,
+                                                measuredResult.strideMeters
+                                            )
+                                            else -> stringResource(
+                                                R.string.stride_measure_result,
+                                                measuredResult.strideMeters
+                                            )
+                                        }
                                         Text(
-                                            text = if (measuredResult.wasClamped) {
-                                                stringResource(
-                                                    R.string.stride_measure_clamped,
-                                                    measuredResult.strideMeters
-                                                )
-                                            } else {
-                                                stringResource(
-                                                    R.string.stride_measure_result,
-                                                    measuredResult.strideMeters
-                                                )
-                                            },
+                                            text = measuredText,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = palette.accent,
                                             modifier = Modifier.weight(1f)

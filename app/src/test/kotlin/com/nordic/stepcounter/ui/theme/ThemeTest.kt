@@ -5,6 +5,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -136,5 +138,22 @@ class ThemeTest {
     fun `localStepPalette provides static composition local`() {
         val provided = LocalStepPalette provides NordicDarkPalette
         assertEquals(NordicDarkPalette, provided.value)
+    }
+
+    @Test
+    fun `appTheme resolve respects palette and appearance across system dark and light`() {
+        for (palette in ThemePalette.entries) {
+            val resolvedDark = AppTheme.resolve(palette, ThemeAppearance.DARK, isSystemDark = false)
+            val resolvedLight = AppTheme.resolve(palette, ThemeAppearance.LIGHT, isSystemDark = true)
+            val resolvedSysDark = AppTheme.resolve(palette, ThemeAppearance.SYSTEM, isSystemDark = true)
+            val resolvedSysLight = AppTheme.resolve(palette, ThemeAppearance.SYSTEM, isSystemDark = false)
+
+            assertTrue(resolvedDark.isDark)
+            assertFalse(resolvedLight.isDark)
+            assertEquals(resolvedDark, resolvedSysDark)
+            assertEquals(resolvedLight, resolvedSysLight)
+            assertEquals(palette, resolvedDark.palette)
+            assertEquals(palette, resolvedLight.palette)
+        }
     }
 }

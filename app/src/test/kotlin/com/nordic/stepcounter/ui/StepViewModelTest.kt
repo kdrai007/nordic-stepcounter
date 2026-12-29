@@ -4,8 +4,11 @@ import com.nordic.stepcounter.data.local.DailyStepEntity
 import com.nordic.stepcounter.data.local.HourlyStepEntity
 import com.nordic.stepcounter.data.local.SensorStateEntity
 import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
 import com.nordic.stepcounter.data.preferences.UserProfile
 import com.nordic.stepcounter.data.repository.StepRepository
+import com.nordic.stepcounter.domain.UnitSystem
 import com.nordic.stepcounter.ui.screens.calculateWindowDailyAverage
 import io.mockk.coVerify
 import io.mockk.every
@@ -47,6 +50,8 @@ class StepViewModelTest {
         every { repository.getBestDayStepsFlow(any()) } returns flowOf(null)
         every { repository.getEarliestRecordDateFlow(any()) } returns flowOf(null)
         every { repository.lastBackupTimestampFlow } returns flowOf(0L)
+        every { repository.allDailyRecordsFlow } returns flowOf(emptyList())
+        every { repository.totalLifetimeStepsFlow } returns flowOf(0L)
     }
 
     @After
@@ -166,6 +171,123 @@ class StepViewModelTest {
         val viewModel = StepViewModel(repository)
         viewModel.updateAppTheme(AppTheme.GRUVBOX_DARK)
         coVerify { repository.updateAppTheme(AppTheme.GRUVBOX_DARK) }
+    }
+
+    @Test
+    fun `activeMinutes uses real activeDurationSeconds with fallback and computes cadenceSpm`() = runTest {
+        val realDurationDaily = DailyStepEntity(
+            date = "2026-11-10",
+            steps = 4000,
+            distanceMeters = 3000f,
+            caloriesKcal = 144f,
+            activeDurationSeconds = 1800L, // 30 mins -> 133 spm
+            goalSteps = 6000
+        )
+        every { repository.getDailyRecordFlow("2026-11-10") } returns flowOf(realDurationDaily)
+
+        val vmReal = StepViewModel(repository, currentDateProvider = { "2026-11-10" })
+        val stateReal = vmReal.uiState.first { it.todaySteps == 4000 }
+        assertEquals(30, stateReal.activeMinutes)
+        assertEquals(133, stateReal.cadenceSpm)
+
+        val fallbackDaily = realDurationDaily.copy(activeDurationSeconds = 0L)
+        every { repository.getDailyRecordFlow("2026-11-10") } returns flowOf(fallbackDaily)
+
+        val vmFallback = StepViewModel(repository, currentDateProvider = { "2026-11-10" })
+        val stateFallback = vmFallback.uiState.first { it.todaySteps == 4000 }
+        assertEquals(40, stateFallback.activeMinutes)
+        assertEquals(100, stateFallback.cadenceSpm)
+    }
+
+    @Test
+    fun `uiState populates allRecords, lifetimeSteps, streaks, and new profile preferences`() = runTest {
+        val profile = UserProfile(
+            dailyGoal = 6000,
+            unitSystem = UnitSystem.IMPERIAL,
+            themePalette = ThemePalette.TOKYONIGHT,
+            themeAppearance = ThemeAppearance.SYSTEM,
+            goalNotificationEnabled = false,
+            lockScreenPrivacyEnabled = true,
+            autoBackupEnabled = true,
+            autoBackupTreeUri = "content://tree/backup"
+        )
+        val records = listOf(
+            DailyStepEntity("2026-11-08", 7000, 5000f, 200f, 3600L, 6000),
+            DailyStepEntity("2026-11-09", 6500, 4800f, 190f, 3300L, 6000),
+            DailyStepEntity("2026-11-10", 6200, 4500f, 180f, 3100L, 6000)
+        )
+        every { repository.userProfileFlow } returns flowOf(profile)
+        every { repository.allDailyRecordsFlow } returns flowOf(records)
+        every { repository.totalLifetimeStepsFlow } returns flowOf(123456L)
+        every { repository.getDailyRecordFlow("2026-11-10") } returns flowOf(records.last())
+
+        val vm = StepViewModel(
+            repository,
+            currentDateProvider = { "2026-11-10" },
+            currentHourProvider = { 14 }
+        )
+        val state = vm.uiState.first { it.lifetimeSteps == 123456L && it.allRecords.size == 3 }
+
+        assertEquals(UnitSystem.IMPERIAL, state.unitSystem)
+        assertEquals(ThemePalette.TOKYONIGHT, state.themePalette)
+        assertEquals(ThemeAppearance.SYSTEM, state.themeAppearance)
+        assertFalse(state.goalNotificationEnabled)
+        assertTrue(state.lockScreenPrivacyEnabled)
+        assertTrue(state.autoBackupEnabled)
+        assertEquals("content://tree/backup", state.autoBackupTreeUri)
+        assertEquals(3, state.currentStreakDays)
+        assertEquals(3, state.longestStreakDays)
+        assertEquals(14, state.currentHour)
+    }
+
+    @Test
+    fun `selectHistoryDate drives selectedDrillDownHourly and clears when null`() = runTest {
+        val pastHourly = listOf(HourlyStepEntity("2026-11-08", 12, 1500))
+        every { repository.getHourlyRecordsFlow("2026-11-08") } returns flowOf(pastHourly)
+
+        val vm = StepViewModel(repository, currentDateProvider = { "2026-11-10" })
+        val initial = vm.uiState.first { it.isLoaded }
+        assertEquals(null, initial.selectedDrillDownDate)
+        assertTrue(initial.selectedDrillDownHourly.isEmpty())
+
+        vm.selectHistoryDate("2026-11-08")
+        val selected = vm.uiState.first { it.selectedDrillDownDate == "2026-11-08" }
+        assertEquals(pastHourly, selected.selectedDrillDownHourly)
+
+        vm.selectHistoryDate(null)
+        val cleared = vm.uiState.first { it.selectedDrillDownDate == null }
+        assertTrue(cleared.selectedDrillDownHourly.isEmpty())
+    }
+
+    @Test
+    fun `currentHour updates when refreshCurrentDate emits after hour changes`() = runTest {
+        var hour = 9
+        val vm = StepViewModel(
+            repository,
+            currentDateProvider = { "2026-11-10" },
+            currentHourProvider = { hour }
+        )
+        assertEquals(9, vm.uiState.first { it.isLoaded }.currentHour)
+
+        hour = 10
+        vm.refreshCurrentDate()
+        assertEquals(10, vm.uiState.first { it.currentHour == 10 }.currentHour)
+    }
+
+    @Test
+    fun `new preference actions delegate cleanly to repository`() = runTest {
+        val vm = StepViewModel(repository)
+        vm.updateUnitSystem(UnitSystem.IMPERIAL)
+        vm.updateThemeSelection(ThemePalette.GRUVBOX, ThemeAppearance.SYSTEM)
+        vm.updateGoalNotificationEnabled(false)
+        vm.updateLockScreenPrivacyEnabled(true)
+        vm.updateAutoBackupConfig(true, "content://tree/abc")
+
+        coVerify { repository.updateUnitSystem(UnitSystem.IMPERIAL) }
+        coVerify { repository.updateThemeSelection(ThemePalette.GRUVBOX, ThemeAppearance.SYSTEM) }
+        coVerify { repository.updateGoalNotificationEnabled(false) }
+        coVerify { repository.updateLockScreenPrivacyEnabled(true) }
+        coVerify { repository.updateAutoBackupConfig(true, "content://tree/abc") }
     }
 
     @Test

@@ -20,4 +20,68 @@
     <string name="stride_measure_clamped">Computed: %1$.2f m (clamped to 0.30–1.50 m)</string>
     <string name="stride_measure_error">Enter a positive distance and step count</string>
     <string name="stride_measure_apply">APPLY</string>
+    <string name="stride_measure_distance_label_imperial">Distance (ft)</string>
+    <string name="stride_measure_result_imperial">Computed: %1$.1f in</string>
+    <string name="stride_measure_clamped_imperial">Computed: %1$.1f in (clamped to 11.8–59.1 in)</string>
+
+    <!-- Units -->
+    <string name="metric_unit_mi">MI</string>
+    <string name="profile_units">UNITS</string>
+    <string name="profile_units_metric">METRIC (KM / CM / KG)</string>
+    <string name="profile_units_imperial">IMPERIAL (MI / FT-IN / LB)</string>
+    <string name="profile_biometrics_summary_imperial">Height: %1$d\'%2$d\" • Weight: %3$d lb</string>
+    <string name="profile_stride_summary_imperial">Sex: %1$s • Stride: %2$.1f in (%3$s)</string>
+    <string name="dialog_height_label_imperial">HEIGHT: %1$d\'%2$d\"</string>
+    <string name="dialog_weight_label_imperial">WEIGHT: %1$d LB</string>
+    <string name="dialog_custom_stride_label_imperial">CUSTOM STRIDE: %1$.1f IN</string>
+    <string name="dialog_estimated_stride_label_imperial">ESTIMATED STRIDE: %1$.1f IN</string>
+
+    <!-- History paging, insights & drill-down -->
+    <string name="history_prev_period_cd">Previous period</string>
+    <string name="history_next_period_cd">Next period</string>
+    <string name="history_period_range">%1$s – %2$s</string>
+    <string name="history_streaks_insights">STREAKS &amp; INSIGHTS</string>
+    <string name="history_current_streak">CURRENT STREAK</string>
+    <string name="history_longest_streak">LONGEST STREAK</string>
+    <string name="history_streak_days">%1$d d</string>
+    <string name="history_goal_hit_rate">GOAL HIT RATE</string>
+    <string name="history_goal_hit_rate_value">%1$d / %2$d</string>
+    <string name="history_lifetime_steps">LIFETIME STEPS</string>
+    <string name="history_heatmap_title">12-WEEK CONSISTENCY</string>
+    <string name="history_drilldown_steps">STEPS</string>
+    <string name="history_drilldown_close">CLOSE</string>
+    <string name="history_drilldown_empty">No hourly breakdown recorded for this day.</string>
+
+    <!-- Theme appearance & palettes -->
+    <string name="profile_theme_section">APPEARANCE &amp; PALETTE</string>
+    <string name="profile_appearance_system">SYSTEM</string>
+    <string name="profile_appearance_dark">DARK</string>
+    <string name="profile_appearance_light">LIGHT</string>
+    <string name="palette_nordic">Nordic</string>
+    <string name="palette_gruvbox">Gruvbox</string>
+    <string name="palette_catppuccin">Catppuccin</string>
+    <string name="palette_tokyonight">Tokyo Night</string>
+
+    <!-- Notifications & Privacy -->
+    <string name="profile_notifications_privacy">NOTIFICATIONS &amp; PRIVACY</string>
+    <string name="profile_goal_notification_title">Goal Reached Notification</string>
+    <string name="profile_goal_notification_desc">Notify once per day when you hit your step goal</string>
+    <string name="profile_lockscreen_privacy_title">Hide Steps on Lock Screen</string>
+    <string name="profile_lockscreen_privacy_desc">Redact step totals on your locked device</string>
+
+    <!-- Backup CSV, stale notice & scheduled auto-backup -->
+    <string name="backup_export_csv_button">EXPORT CSV</string>
+    <string name="backup_success_csv_export">Exported %1$d days to CSV.</string>
+    <string name="backup_stale_notice">No backup in over 30 days. Consider exporting a fresh copy.</string>
+    <string name="backup_scheduled_title">Scheduled Offline Auto-Backup</string>
+    <string name="backup_scheduled_active">Daily backup active to selected folder</string>
+    <string name="backup_scheduled_inactive">Automatically save daily backups to a local folder</string>
+    <string name="backup_choose_folder">CHOOSE FOLDER</string>
+    <string name="backup_change_folder">CHANGE FOLDER</string>
+
+    <!-- Background reliability -->
+    <string name="profile_background_reliability">BACKGROUND RELIABILITY</string>
+    <string name="battery_unrestricted_status">Battery optimization is unrestricted. Step tracking runs reliably in the background.</string>
+    <string name="battery_restricted_status">Battery optimization is restricted. Android may pause background step tracking.</string>
+    <string name="battery_fix_in_settings">FIX IN SETTINGS</string>
 </resources>

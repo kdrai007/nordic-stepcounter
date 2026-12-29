@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nordic.stepcounter.R
+import com.nordic.stepcounter.domain.StepCalculationEngine
+import com.nordic.stepcounter.domain.UnitSystem
 import com.nordic.stepcounter.ui.StepUiState
 import com.nordic.stepcounter.ui.components.MetricStatCard
 import com.nordic.stepcounter.ui.components.PauseResumeButton
@@ -72,13 +74,22 @@ fun TodayScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Column(modifier = Modifier.fillMaxWidth()) {
+                val isImperial = state.unitSystem == UnitSystem.IMPERIAL
+                val displayDistance = if (isImperial) {
+                    StepCalculationEngine.kmToMiles(state.distanceKm)
+                } else {
+                    state.distanceKm
+                }
+                val distanceUnit = stringResource(
+                    if (isImperial) R.string.metric_unit_mi else R.string.metric_unit_km
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     MetricStatCard(
-                        value = String.format(Locale.getDefault(), "%.2f", state.distanceKm),
-                        unitLabel = stringResource(R.string.metric_unit_km),
+                        value = String.format(Locale.getDefault(), "%.2f", displayDistance),
+                        unitLabel = distanceUnit,
                         modifier = Modifier.weight(1f)
                     )
                     MetricStatCard(

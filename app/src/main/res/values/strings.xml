@@ -35,7 +35,6 @@
     <string name="history_daily_avg">DAILY AVG</string>
     <string name="history_hourly_avg">HOURLY AVG</string>
     <string name="history_personal_best">PERSONAL BEST</string>
-    <string name="chart_hint_tap">TAP BAR TO INSPECT</string>
     <string name="chart_goal_label">GOAL %1$s</string>
     <string name="chart_selected_readout">%1$s • %2$s STEPS</string>
     <string name="chart_cd_summary">%1$s step chart, peak %2$s steps</string>
@@ -55,7 +54,6 @@
     <string name="profile_stride_summary">Sex: %1$s • Stride: %2$.2f m (%3$s)</string>
     <string name="profile_stride_custom">Custom</string>
     <string name="profile_stride_estimated">Estimated</string>
-    <string name="profile_color_theme">COLOR THEME (8 PALETTES)</string>
     <string name="profile_theme_dark">DARK</string>
     <string name="profile_theme_light">LIGHT</string>
     <string name="dialog_calibrate_title">CALIBRATE BIOMETRICS</string>

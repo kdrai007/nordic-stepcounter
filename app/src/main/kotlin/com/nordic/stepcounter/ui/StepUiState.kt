@@ -3,8 +3,12 @@ package com.nordic.stepcounter.ui
 import com.nordic.stepcounter.data.local.DailyStepEntity
 import com.nordic.stepcounter.data.local.HourlyStepEntity
 import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
 import com.nordic.stepcounter.data.preferences.UserProfile
+import com.nordic.stepcounter.domain.UnitSystem
 import java.time.LocalDate
+import java.time.LocalTime
 
 data class StepUiState(
     val isLoaded: Boolean = false,
@@ -29,5 +33,20 @@ data class StepUiState(
     val downtimeGapToDate: String = "",
     val userProfile: UserProfile = UserProfile(),
     val currentDate: String = LocalDate.now().toString(),
-    val lastBackupTimestampMs: Long = 0L
+    val lastBackupTimestampMs: Long = 0L,
+    val unitSystem: UnitSystem = UnitSystem.METRIC,
+    val themePalette: ThemePalette = appTheme.palette,
+    val themeAppearance: ThemeAppearance = appTheme.defaultAppearance,
+    val goalNotificationEnabled: Boolean = true,
+    val lockScreenPrivacyEnabled: Boolean = false,
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupTreeUri: String = "",
+    val cadenceSpm: Int = 0,
+    val allRecords: List<DailyStepEntity> = emptyList(),
+    val lifetimeSteps: Long = 0L,
+    val currentStreakDays: Int = 0,
+    val longestStreakDays: Int = 0,
+    val currentHour: Int = LocalTime.now().hour,
+    val selectedDrillDownDate: String? = null,
+    val selectedDrillDownHourly: List<HourlyStepEntity> = emptyList()
 )
