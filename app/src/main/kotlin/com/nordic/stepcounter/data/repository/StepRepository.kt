@@ -46,6 +46,8 @@ class StepRepository(
     private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() }
 ) {
     private val sensorMutex = Mutex()
+    private var activeRemainderDate: String = ""
+    private var activeRemainderMs: Long = 0L
 
     val userProfileFlow: Flow<UserProfile> = preferences.userProfileFlow
     val sensorStateFlow: Flow<SensorStateEntity?> = stepDao.getSensorStateFlow()
@@ -209,12 +211,16 @@ class StepRepository(
             sensorState.lastBootCount >= 0 &&
             currentBootCount != sensorState.lastBootCount
         val baseActiveSeconds = existingDaily?.activeDurationSeconds ?: 0L
-        val deltaActiveSeconds = computeDeltaActiveSeconds(
+        val currentRemainderMs = if (activeRemainderDate == resolvedDate) activeRemainderMs else 0L
+        val deltaActiveMs = computeDeltaActiveMillis(
             deltaSteps = deltaResult.stepsToAdd,
             eventTimeMillis = eventTimeMillis,
             lastEventTimestampMs = sensorState.lastEventTimestampMs,
             isSameDate = sensorState.lastRecordedDate == resolvedDate && !isReboot
         )
+        val totalBufferedMs = currentRemainderMs + deltaActiveMs
+        val deltaActiveSeconds = totalBufferedMs / 1_000L
+        val nextRemainderMs = if (newTotalSteps == 0) 0L else totalBufferedMs % 1_000L
         val activeDurationSeconds = if (newTotalSteps == 0) 0L else baseActiveSeconds + deltaActiveSeconds
 
         val updatedDaily = DailyStepEntity(
@@ -240,6 +246,8 @@ class StepRepository(
         }
 
         stepDao.persistSensorUpdate(updatedSensorState, updatedDaily, hourlyEntity)
+        activeRemainderDate = resolvedDate
+        activeRemainderMs = nextRemainderMs
 
         return@withLock updatedDaily
     }
@@ -462,11 +470,12 @@ class StepRepository(
         private const val MAX_PAST_TIMESTAMP_AGE_NANOS = 30L * 24L * 3600L * 1_000_000_000L
         private const val MAX_REALISTIC_CADENCE_SPM = 180L
         private const val MIN_REALISTIC_CADENCE_SPM = 50L
+        private const val FALLBACK_ESTIMATED_CADENCE_SPM = 100L
 
         @Volatile
         private var INSTANCE: StepRepository? = null
 
-        internal fun computeDeltaActiveSeconds(
+        internal fun computeDeltaActiveMillis(
             deltaSteps: Int,
             eventTimeMillis: Long,
             lastEventTimestampMs: Long,
@@ -477,13 +486,12 @@ class StepRepository(
                 lastEventTimestampMs > 0L &&
                 eventTimeMillis > lastEventTimestampMs
             if (!hasValidSameDayInterval) {
-                return StepCalculationEngine.calculateActiveSeconds(deltaSteps)
+                return (deltaSteps.toLong() * 60_000L) / FALLBACK_ESTIMATED_CADENCE_SPM
             }
             val deltaMs = eventTimeMillis - lastEventTimestampMs
-            val elapsedSeconds = (deltaMs + 500L) / 1000L
-            val minSeconds = (deltaSteps.toLong() * 60L) / MAX_REALISTIC_CADENCE_SPM
-            val maxSeconds = maxOf(minSeconds, (deltaSteps.toLong() * 60L) / MIN_REALISTIC_CADENCE_SPM)
-            return elapsedSeconds.coerceIn(minSeconds, maxSeconds)
+            val minMs = (deltaSteps.toLong() * 60_000L) / MAX_REALISTIC_CADENCE_SPM
+            val maxMs = maxOf(minMs, (deltaSteps.toLong() * 60_000L) / MIN_REALISTIC_CADENCE_SPM)
+            return deltaMs.coerceIn(minMs, maxMs)
         }
 
         fun resolveEventTimeMillis(

@@ -394,6 +394,32 @@ class StepRepositoryTest {
     }
 
     @Test
+    fun activeDuration_foregroundSingleStepEventsPreserveSubSecondAccuracy() = runTest {
+        fakeNowMillis = 1_700_000_000_000L
+        var rawSteps = 5_000L
+        repository.processHardwareSensorReading(rawSteps, "2026-11-10", 8)
+
+        // 100 single-step foreground events at 400ms intervals (150 spm) -> exact 40s (no 0s truncation)
+        var latest = repository.getDailyRecordDirect("2026-11-10")!!
+        repeat(100) {
+            fakeNowMillis += 400L
+            rawSteps += 1L
+            latest = repository.processHardwareSensorReading(rawSteps, "2026-11-10", 8)
+        }
+        assertEquals(100, latest.steps)
+        assertEquals(40L, latest.activeDurationSeconds)
+
+        // Next 100 single-step foreground events at 550ms intervals (~109 spm) -> exact +55s (no 2x inflation)
+        repeat(100) {
+            fakeNowMillis += 550L
+            rawSteps += 1L
+            latest = repository.processHardwareSensorReading(rawSteps, "2026-11-10", 8)
+        }
+        assertEquals(200, latest.steps)
+        assertEquals(95L, latest.activeDurationSeconds)
+    }
+
+    @Test
     fun updatePhysicalProfile_preservesAccumulatedActiveDuration() = runTest {
         val today = LocalDate.now(ZoneOffset.UTC).toString()
         database.stepDao().upsertDaily(
