@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.util.Locale
@@ -32,28 +33,37 @@ class StepCounterTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val toggledViaService = try {
-            val intent = Intent(this, StepCounterService::class.java).apply {
-                action = StepCounterService.ACTION_TOGGLE_PAUSE
-            }
-            ContextCompat.startForegroundService(this, intent)
-            true
-        } catch (_: IllegalStateException) {
-            false
-        } catch (_: SecurityException) {
-            false
-        }
-
         serviceScope.launch {
             withTimeoutOrNull(TILE_TIMEOUT_MS) {
                 val repository = StepRepository.getInstance(applicationContext)
-                if (!toggledViaService) {
-                    val currentlyPaused = repository.isPausedFlow.first()
-                    repository.setPaused(isPaused = !currentlyPaused)
+                val previousPaused = repository.isPausedFlow.first()
+
+                val toggledViaService = try {
+                    val intent = Intent(this@StepCounterTileService, StepCounterService::class.java).apply {
+                        action = StepCounterService.ACTION_TOGGLE_PAUSE
+                    }
+                    ContextCompat.startForegroundService(this@StepCounterTileService, intent)
+                    true
+                } catch (_: IllegalStateException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                }
+
+                if (toggledViaService) {
+                    // Wait for StepCounterService to flush and flip isPaused before reading snapshot.
+                    withTimeoutOrNull(TOGGLE_CONFIRM_TIMEOUT_MS) {
+                        repository.isPausedFlow.first { it != previousPaused }
+                    }
+                } else {
+                    repository.setPaused(isPaused = !previousPaused)
                     StepCounterWidgetProvider.requestUpdate(applicationContext)
                 }
+
                 val snapshot = loadTileSnapshot(repository)
-                applyTileState(snapshot)
+                withContext(Dispatchers.Main.immediate) {
+                    applyTileState(snapshot)
+                }
             }
         }
     }
@@ -68,7 +78,9 @@ class StepCounterTileService : TileService() {
             withTimeoutOrNull(TILE_TIMEOUT_MS) {
                 val repository = StepRepository.getInstance(applicationContext)
                 val snapshot = loadTileSnapshot(repository)
-                applyTileState(snapshot)
+                withContext(Dispatchers.Main.immediate) {
+                    applyTileState(snapshot)
+                }
             }
         }
     }
@@ -117,6 +129,7 @@ class StepCounterTileService : TileService() {
 
     companion object {
         private const val TILE_TIMEOUT_MS = 5_000L
+        private const val TOGGLE_CONFIRM_TIMEOUT_MS = 2_000L
 
         /**
          * Asks the system to invoke [onStartListening] so the Quick Settings tile reflects

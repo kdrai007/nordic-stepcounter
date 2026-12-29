@@ -33,7 +33,6 @@ class AutoBackupJobService : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         val treeUri = getPersistedTreeUri(applicationContext)
         if (!isEnabled(applicationContext) || treeUri == null) {
-            jobFinished(params, false)
             return false
         }
 

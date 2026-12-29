@@ -58,7 +58,7 @@ class StepCounterWidgetProvider : AppWidgetProvider() {
             } catch (_: Exception) {
                 // Keep previous widget contents intact if storage is temporarily unavailable.
             } finally {
-                pendingResult.finish()
+                pendingResult?.finish()
             }
         }
     }

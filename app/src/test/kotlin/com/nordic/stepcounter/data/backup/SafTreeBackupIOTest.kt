@@ -141,6 +141,30 @@ class SafTreeBackupIOTest {
     }
 
     @Test
+    fun writeAutoBackup_fallsBackToRwtWhenWtUnavailable() = runTest {
+        val cursor = MatrixCursor(
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            )
+        ).apply {
+            addRow(arrayOf(fileDocId, SafTreeBackupIO.AUTO_BACKUP_FILENAME))
+        }
+        every { resolver.query(childrenUri, any(), null, null, null) } returns cursor
+        every { resolver.openOutputStream(fileDocUri, "wt") } throws IllegalArgumentException("wt unsupported")
+
+        val written = ByteArrayOutputStream()
+        every { resolver.openOutputStream(fileDocUri, "rwt") } returns written
+
+        val payload = """{"mode":"rwt"}""".toByteArray(Charsets.UTF_8)
+        val result = treeIO.writeAutoBackup(treeUri, payload)
+
+        assertTrue(result.isSuccess)
+        assertArrayEquals(payload, written.toByteArray())
+        verify(exactly = 1) { resolver.openOutputStream(fileDocUri, "rwt") }
+    }
+
+    @Test
     fun writeAutoBackup_returnsFailureWhenCreateDocumentReturnsNull() = runTest {
         every { resolver.query(childrenUri, any(), null, null, null) } returns null
         every {

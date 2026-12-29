@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
@@ -39,8 +41,8 @@ class SafTreeBackupIO(
         treeUri: Uri,
         bytes: ByteArray,
         fileName: String = AUTO_BACKUP_FILENAME
-    ): Result<Uri> {
-        return runCatching {
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
             val resolver = context.contentResolver
             val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
             val existingDocUri = findExistingDocument(treeUri, treeDocumentId, fileName)
@@ -51,6 +53,7 @@ class SafTreeBackupIO(
             }
 
             val outputStream = runCatching { resolver.openOutputStream(targetUri, "wt") }.getOrNull()
+                ?: runCatching { resolver.openOutputStream(targetUri, "rwt") }.getOrNull()
                 ?: resolver.openOutputStream(targetUri)
                 ?: throw IOException("Unable to open output stream for $fileName")
 
