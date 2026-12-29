@@ -36,12 +36,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.nordic.stepcounter.data.backup.SafTreeBackupIO
+import com.nordic.stepcounter.service.AutoBackupJobService
+import com.nordic.stepcounter.service.BatteryOptimizationHelper
 import com.nordic.stepcounter.service.StepCounterService
 import com.nordic.stepcounter.ui.StepViewModel
 import com.nordic.stepcounter.ui.screens.HistoryScreen
@@ -49,6 +53,7 @@ import com.nordic.stepcounter.ui.screens.ProfileScreen
 import com.nordic.stepcounter.ui.screens.TodayScreen
 import com.nordic.stepcounter.ui.theme.LocalStepPalette
 import com.nordic.stepcounter.ui.theme.NordicStepTheme
+import com.nordic.stepcounter.widget.StepCounterWidgetProvider
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -116,6 +121,23 @@ class MainActivity : ComponentActivity() {
                     viewModel.inspectBackupUri(uri)
                 }
             }
+            val exportCsvLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("text/csv")
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.exportCsvToUri(uri)
+                }
+            }
+            val safTreeBackupIO = remember { SafTreeBackupIO(this@MainActivity) }
+            val autoBackupFolderLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocumentTree()
+            ) { uri ->
+                if (uri != null) {
+                    safTreeBackupIO.takePersistablePermission(uri)
+                    AutoBackupJobService.schedule(this@MainActivity, uri)
+                    viewModel.updateAutoBackupConfig(true, uri.toString())
+                }
+            }
 
             var currentTab by rememberSaveable { mutableIntStateOf(0) }
             var hasPermission by remember {
@@ -123,6 +145,9 @@ class MainActivity : ComponentActivity() {
             }
             var hasNotificationPermission by remember {
                 mutableStateOf(StepCounterService.hasNotificationPermission(this@MainActivity))
+            }
+            var isBatteryUnrestricted by remember {
+                mutableStateOf(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(this@MainActivity))
             }
             var hasAttemptedInitialPermissionPrompt by rememberSaveable { mutableStateOf(false) }
             var hasRequestedActivityPermission by rememberSaveable { mutableStateOf(false) }
@@ -222,6 +247,7 @@ class MainActivity : ComponentActivity() {
                 viewModel.refreshCurrentDate()
                 hasPermission = StepCounterService.hasActivityRecognitionPermission(this@MainActivity)
                 hasNotificationPermission = StepCounterService.hasNotificationPermission(this@MainActivity)
+                isBatteryUnrestricted = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(this@MainActivity)
                 if (hasPermission && hasStepSensor) {
                     val binder = serviceBinder
                     if (binder != null) {
@@ -233,6 +259,7 @@ class MainActivity : ComponentActivity() {
             }
 
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
                 unbindStepService()
             }
 
@@ -243,7 +270,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            NordicStepTheme(appTheme = state.appTheme) {
+            NordicStepTheme(
+                palette = state.themePalette,
+                appearance = state.themeAppearance
+            ) {
                 val palette = LocalStepPalette.current
                 Scaffold(
                     containerColor = palette.background,
@@ -310,12 +340,19 @@ class MainActivity : ComponentActivity() {
                         )
                         1 -> HistoryScreen(
                             state = state,
+                            onSelectDrillDownDate = viewModel::selectHistoryDate,
                             modifier = Modifier.padding(innerPadding)
                         )
                         2 -> ProfileScreen(
                             state = state,
-                            onSelectGoal = viewModel::updateDailyGoal,
-                            onSelectTheme = viewModel::updateAppTheme,
+                            onSelectGoal = { goal ->
+                                viewModel.updateDailyGoal(goal)
+                                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
+                            },
+                            onSelectTheme = { theme ->
+                                viewModel.updateAppTheme(theme)
+                                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
+                            },
                             onUpdatePhysicalProfile = viewModel::updatePhysicalProfile,
                             backupState = backupState,
                             onRequestExportBackup = { passphrase ->
@@ -330,6 +367,42 @@ class MainActivity : ComponentActivity() {
                             onUnlockEncryptedBackup = viewModel::unlockEncryptedBackup,
                             onConfirmRestoreBackup = viewModel::confirmRestore,
                             onDismissBackupState = viewModel::dismissBackupState,
+                            onSelectUnitSystem = { unit ->
+                                viewModel.updateUnitSystem(unit)
+                                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
+                            },
+                            onSelectThemeSelection = { themePalette, themeAppearance ->
+                                viewModel.updateThemeSelection(themePalette, themeAppearance)
+                                StepCounterWidgetProvider.requestUpdate(this@MainActivity)
+                            },
+                            onToggleGoalNotification = viewModel::updateGoalNotificationEnabled,
+                            onToggleLockScreenPrivacy = viewModel::updateLockScreenPrivacyEnabled,
+                            onRequestExportCsv = {
+                                exportCsvLauncher.launch("nordic-steps-${state.currentDate}.csv")
+                            },
+                            onToggleAutoBackup = { enabled ->
+                                if (enabled) {
+                                    val existingUri = state.autoBackupTreeUri
+                                        .takeIf { it.isNotBlank() }
+                                        ?.let { runCatching { it.toUri() }.getOrNull() }
+                                    if (existingUri != null && safTreeBackupIO.hasPersistedWritePermission(existingUri)) {
+                                        AutoBackupJobService.schedule(this@MainActivity, existingUri)
+                                        viewModel.updateAutoBackupConfig(true, existingUri.toString())
+                                    } else {
+                                        autoBackupFolderLauncher.launch(null)
+                                    }
+                                } else {
+                                    AutoBackupJobService.cancel(this@MainActivity)
+                                    viewModel.updateAutoBackupConfig(false, "")
+                                }
+                            },
+                            onChooseAutoBackupFolder = {
+                                autoBackupFolderLauncher.launch(null)
+                            },
+                            isBatteryUnrestricted = isBatteryUnrestricted,
+                            onOpenBatterySettings = {
+                                BatteryOptimizationHelper.openBatteryOptimizationSettings(this@MainActivity)
+                            },
                             modifier = Modifier.padding(innerPadding)
                         )
                     }

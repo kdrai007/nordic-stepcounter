@@ -1,6 +1,7 @@
 package com.nordic.stepcounter.ui.theme
 
 import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -10,6 +11,22 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
+
+@Composable
+fun NordicStepTheme(
+    palette: ThemePalette,
+    appearance: ThemeAppearance,
+    content: @Composable () -> Unit
+) {
+    val resolvedTheme = AppTheme.resolve(
+        palette = palette,
+        appearance = appearance,
+        isSystemDark = isSystemInDarkTheme()
+    )
+    NordicStepTheme(appTheme = resolvedTheme, content = content)
+}
 
 @Composable
 fun NordicStepTheme(

@@ -70,6 +70,8 @@ class StepViewModelBackupTest {
         every { repository.getBestDayStepsFlow(any()) } returns flowOf(null)
         every { repository.getEarliestRecordDateFlow(any()) } returns flowOf(null)
         every { repository.lastBackupTimestampFlow } returns flowOf(0L)
+        every { repository.allDailyRecordsFlow } returns flowOf(emptyList())
+        every { repository.totalLifetimeStepsFlow } returns flowOf(0L)
 
         fakeFileIO = FakeBackupFileIO()
         viewModel = StepViewModel(
@@ -137,5 +139,33 @@ class StepViewModelBackupTest {
             BackupUiState.Success(BackupSuccessType.RESTORE, dayCount = 1, updatedDays = 1),
             viewModel.backupState.value
         )
+    }
+
+    @Test
+    fun exportCsvToUri_writesCsvBytesAndEmitsCsvExportSuccess() = runTest {
+        val csv = "date,steps,goal_steps,distance,distance_unit,calories_kcal,active_minutes\r\n" +
+            "2026-11-24,6000,8000,4.50,km,189.0,60\r\n" +
+            "2026-11-25,8500,8000,6.38,km,267.8,85"
+        coEvery { repository.generateCsvExport(null) } returns csv
+
+        val uri = mockk<Uri>()
+        viewModel.exportCsvToUri(uri)
+
+        assertEquals(
+            BackupUiState.Success(BackupSuccessType.CSV_EXPORT, dayCount = 2),
+            viewModel.backupState.value
+        )
+        assertEquals(csv, fakeFileIO.lastWrittenBytes?.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun exportCsvToUri_emitsWriteFailedWhenFileIoFails() = runTest {
+        coEvery { repository.generateCsvExport(null) } returns "date,steps"
+        fakeFileIO.writeResult = Result.failure(RuntimeException("disk full"))
+
+        val uri = mockk<Uri>()
+        viewModel.exportCsvToUri(uri)
+
+        assertEquals(BackupUiState.Error(BackupErrorReason.WRITE_FAILED), viewModel.backupState.value)
     }
 }

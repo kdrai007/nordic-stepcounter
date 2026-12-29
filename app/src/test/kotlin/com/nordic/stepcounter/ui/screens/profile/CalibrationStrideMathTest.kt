@@ -1,5 +1,6 @@
 package com.nordic.stepcounter.ui.screens.profile
 
+import com.nordic.stepcounter.domain.UnitSystem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -42,5 +43,13 @@ class CalibrationStrideMathTest {
         assertNull(computeMeasuredStrideMeters("20", "0"))
         assertNull(computeMeasuredStrideMeters("abc", "26"))
         assertNull(computeMeasuredStrideMeters("20", "xyz"))
+    }
+
+    @Test
+    fun computeMeasuredStride_convertsImperialFeetToMeters() {
+        // 65 ft = 19.812 m; / 26 steps = 0.762 m -> rounded 0.76 m
+        val result = computeMeasuredStride("65", "26", UnitSystem.IMPERIAL)!!
+        assertEquals(0.76f, result.strideMeters, 0.001f)
+        assertFalse(result.wasClamped)
     }
 }
