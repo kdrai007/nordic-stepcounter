@@ -1,0 +1,23 @@
+<resources>
+    <!-- Chart interaction -->
+    <string name="chart_hint_tap_or_scrub">TAP OR DRAG BAR TO INSPECT</string>
+
+    <!-- Consistency heatmap -->
+    <string name="heatmap_legend_less">LESS</string>
+    <string name="heatmap_legend_more">MORE</string>
+    <string name="heatmap_cd_day_percent">%1$s, %2$d percent of goal</string>
+    <string name="heatmap_cd_day_empty">%1$s, no steps recorded</string>
+    <string name="heatmap_cd_day_today">%1$s (today), %2$d percent of goal</string>
+    <string name="heatmap_cd_day_today_empty">%1$s (today), no steps recorded</string>
+    <string name="heatmap_cd_summary">Activity consistency heatmap, %1$d weeks ending %2$s</string>
+
+    <!-- Calibration measure stride helper -->
+    <string name="stride_measure_toggle">MEASURE STRIDE</string>
+    <string name="stride_measure_desc">Walk a known distance, count your steps, and compute your exact stride length.</string>
+    <string name="stride_measure_distance_label">Distance (m)</string>
+    <string name="stride_measure_steps_label">Steps</string>
+    <string name="stride_measure_result">Computed: %1$.2f m</string>
+    <string name="stride_measure_clamped">Computed: %1$.2f m (clamped to 0.30–1.50 m)</string>
+    <string name="stride_measure_error">Enter a positive distance and step count</string>
+    <string name="stride_measure_apply">APPLY</string>
+</resources>
