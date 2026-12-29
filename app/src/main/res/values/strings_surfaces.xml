@@ -1,0 +1,18 @@
+<resources>
+    <!-- Home Screen Widget -->
+    <string name="widget_description">Shows today\'s step count and daily goal progress ring.</string>
+    <string name="widget_ring_cd">Daily step goal progress ring</string>
+    <string name="widget_status_goal">OF %1$s</string>
+    <string name="widget_status_paused">PAUSED</string>
+    <string name="widget_cd_active">%1$s of %2$s steps, %3$d percent of goal</string>
+    <string name="widget_cd_paused">%1$s steps, tracking paused</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="tile_label">Steps</string>
+    <string name="tile_subtitle_active">%1$s steps</string>
+    <string name="tile_subtitle_paused">%1$s • Paused</string>
+    <string name="tile_label_active_legacy">%1$s steps</string>
+    <string name="tile_label_paused_legacy">%1$s • Paused</string>
+    <string name="tile_cd_active">Step counter active, %1$s steps today. Tap to pause.</string>
+    <string name="tile_cd_paused">Step counter paused, %1$s steps today. Tap to resume.</string>
+</resources>
