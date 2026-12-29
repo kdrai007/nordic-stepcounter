@@ -34,6 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import java.util.UUID
 
@@ -121,5 +122,53 @@ class AutoBackupJobServiceTest {
 
         val inspection = BackupCrypto.inspectEnvelope(bytesSlot.captured)
         assertTrue(inspection is EnvelopeInspection.PlainPayload)
+    }
+
+    @Test
+    fun resolveBackupTreeUri_prefersProfileUriFallsBackToPersistedAndSkipsWhenDisabled() = runTest {
+        val profileUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ANordicBackups")
+
+        // Enabled in profile with explicit URI -> uses profile URI even if SharedPreferences has a different one
+        AutoBackupJobService.schedule(context, treeUri)
+        repository.updateAutoBackupConfig(enabled = true, treeUri = profileUri.toString())
+        assertEquals(profileUri, AutoBackupJobService.resolveBackupTreeUri(context, repository))
+
+        // Enabled in profile with blank URI -> falls back to persisted SharedPreferences URI
+        repository.updateAutoBackupConfig(enabled = true, treeUri = "")
+        assertEquals(treeUri, AutoBackupJobService.resolveBackupTreeUri(context, repository))
+
+        // Disabled in profile -> skips cleanly even if SharedPreferences still has a URI
+        repository.updateAutoBackupConfig(enabled = false, treeUri = profileUri.toString())
+        assertNull(AutoBackupJobService.resolveBackupTreeUri(context, repository))
+    }
+
+    @Test
+    fun onStartJob_syncsWithProfilePreferences() = runTest {
+        val profileUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ANordicBackups")
+        val backupIO = mockk<SafTreeBackupIO>(relaxed = true)
+        every { backupIO.hasPersistedWritePermission(profileUri) } returns true
+        coEvery {
+            backupIO.writeAutoBackup(profileUri, any(), SafTreeBackupIO.AUTO_BACKUP_FILENAME)
+        } returns Result.success(Uri.parse("content://example/auto.json"))
+
+        val controller = Robolectric.buildService(AutoBackupJobService::class.java)
+        controller.create()
+        val service = controller.get()
+        service.backupIoFactory = { backupIO }
+
+        // Disabled in profile -> skips cleanly without invoking writeAutoBackup
+        AutoBackupJobService.schedule(context, treeUri)
+        repository.updateAutoBackupConfig(enabled = false, treeUri = "")
+        assertTrue(service.onStartJob(null))
+        service.activeJob?.join()
+        coVerify(exactly = 0) { backupIO.writeAutoBackup(any(), any(), any()) }
+
+        // Enabled in profile -> writes to profile's configured treeUri
+        repository.updateAutoBackupConfig(enabled = true, treeUri = profileUri.toString())
+        assertTrue(service.onStartJob(null))
+        service.activeJob?.join()
+        coVerify(exactly = 1) { backupIO.writeAutoBackup(profileUri, any(), SafTreeBackupIO.AUTO_BACKUP_FILENAME) }
+
+        controller.destroy()
     }
 }

@@ -1,0 +1,13 @@
+<resources>
+    <!-- Lock-screen privacy public notification -->
+    <string name="notification_private_title">Nordic Step Counter</string>
+    <string name="notification_private_status_active">Tracking active</string>
+    <string name="notification_private_status_paused">Tracking paused</string>
+
+    <!-- Daily step goal milestone notification -->
+    <string name="notification_goal_channel_name">Daily Goal Milestones</string>
+    <string name="notification_goal_channel_description">Celebrates reaching your daily step goal</string>
+    <string name="notification_goal_reached_title">Daily Step Goal Reached</string>
+    <string name="notification_goal_reached_text">You reached %1$s of %2$s steps today.</string>
+    <string name="notification_goal_private_text">Daily activity goal reached</string>
+</resources>

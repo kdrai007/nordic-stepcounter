@@ -6,11 +6,13 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import com.nordic.stepcounter.MainActivity
 import com.nordic.stepcounter.R
 import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.UserProfile
 import com.nordic.stepcounter.data.repository.StepRepository
 import com.nordic.stepcounter.ui.theme.toStepColorPalette
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +34,7 @@ class StepCounterWidgetProvider : AppWidgetProvider() {
         if (appWidgetIds.isEmpty()) return
 
         val appContext = context.applicationContext
+        val isSystemDark = isSystemDark(context)
         val pendingResult = goAsync()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -43,13 +46,14 @@ class StepCounterWidgetProvider : AppWidgetProvider() {
                     val todaySteps = repository.getDailyRecordDirect(today)?.steps ?: 0
                     val profile = repository.userProfileFlow.first()
                     val isPaused = repository.isPausedFlow.first()
+                    val resolvedTheme = resolveTheme(profile = profile, isSystemDark = isSystemDark)
 
                     val views = buildRemoteViews(
                         context = appContext,
                         steps = todaySteps,
                         goal = profile.dailyGoal,
                         isPaused = isPaused,
-                        appTheme = profile.appTheme
+                        appTheme = resolvedTheme
                     )
                     appWidgetIds.forEach { widgetId ->
                         appWidgetManager.updateAppWidget(widgetId, views)
@@ -82,6 +86,23 @@ class StepCounterWidgetProvider : AppWidgetProvider() {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
             }
             appContext.sendBroadcast(intent)
+        }
+
+        internal fun isSystemDark(context: Context): Boolean {
+            return (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
+
+        internal fun resolveTheme(profile: UserProfile, isSystemDark: Boolean): AppTheme {
+            return AppTheme.resolve(
+                palette = profile.themePalette,
+                appearance = profile.themeAppearance,
+                isSystemDark = isSystemDark
+            )
+        }
+
+        internal fun resolveTheme(context: Context, profile: UserProfile): AppTheme {
+            return resolveTheme(profile = profile, isSystemDark = isSystemDark(context))
         }
 
         internal fun buildRemoteViews(

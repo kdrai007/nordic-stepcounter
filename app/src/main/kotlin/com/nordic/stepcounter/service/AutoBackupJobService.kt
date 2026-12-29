@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -28,19 +29,24 @@ class AutoBackupJobService : JobService() {
 
     internal var serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal var backupIoFactory: (Context) -> SafTreeBackupIO = { SafTreeBackupIO(it) }
-    private var activeJob: Job? = null
+    internal var activeJob: Job? = null
 
     override fun onStartJob(params: JobParameters?): Boolean {
-        val treeUri = getPersistedTreeUri(applicationContext)
-        if (!isEnabled(applicationContext) || treeUri == null) {
-            return false
-        }
-
         activeJob?.cancel()
         activeJob = serviceScope.launch {
             val needsReschedule = try {
-                performBackup(applicationContext, treeUri, backupIoFactory(applicationContext))
-                    .isFailure
+                val repository = StepRepository.getInstance(applicationContext)
+                val treeUri = resolveBackupTreeUri(applicationContext, repository)
+                if (treeUri == null) {
+                    false
+                } else {
+                    performBackup(
+                        context = applicationContext,
+                        treeUri = treeUri,
+                        backupIO = backupIoFactory(applicationContext),
+                        repository = repository
+                    ).isFailure
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
@@ -119,6 +125,21 @@ class AutoBackupJobService : JobService() {
             }
 
             appContext.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)
+        }
+
+        internal suspend fun resolveBackupTreeUri(
+            context: Context,
+            repository: StepRepository = StepRepository.getInstance(context)
+        ): Uri? {
+            val profile = repository.userProfileFlow.first()
+            if (!profile.autoBackupEnabled) {
+                return null
+            }
+            val profileUri = profile.autoBackupTreeUri
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { runCatching { it.toUri() }.getOrNull() }
+            return profileUri ?: getPersistedTreeUri(context)
         }
 
         internal suspend fun performBackup(

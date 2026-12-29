@@ -20,7 +20,13 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.nordic.stepcounter.MainActivity
 import com.nordic.stepcounter.R
+import com.nordic.stepcounter.data.preferences.AppTheme
+import com.nordic.stepcounter.data.preferences.ThemeAppearance
+import com.nordic.stepcounter.data.preferences.ThemePalette
+import com.nordic.stepcounter.data.preferences.UserProfile
 import com.nordic.stepcounter.data.repository.StepRepository
+import com.nordic.stepcounter.domain.UnitSystem
+import com.nordic.stepcounter.widget.StepCounterWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +45,8 @@ class StepCounterService : Service() {
     companion object {
         const val CHANNEL_ID = "step_counter_channel"
         const val NOTIFICATION_ID = 1001
+        const val GOAL_CHANNEL_ID = "step_goal_milestone_channel"
+        const val GOAL_NOTIFICATION_ID = 1002
 
         const val ACTION_START = "com.nordic.stepcounter.ACTION_START"
         const val ACTION_PAUSE = "com.nordic.stepcounter.ACTION_PAUSE"
@@ -109,12 +117,28 @@ class StepCounterService : Service() {
     private var actorJob: Job? = null
     private var profileObserverJob: Job? = null
 
+    private data class ObservedServiceState(
+        val isPaused: Boolean,
+        val dailyGoal: Int,
+        val lockScreenPrivacyEnabled: Boolean,
+        val appTheme: AppTheme,
+        val themePalette: ThemePalette,
+        val themeAppearance: ThemeAppearance,
+        val unitSystem: UnitSystem
+    )
+
     @Volatile
     private var isForegroundStarted = false
     @Volatile
     private var isUiBound = false
     @Volatile
     private var hasReceivedReadingSinceListen = false
+    @Volatile
+    private var lastSyncedDate: String? = null
+    @Volatile
+    private var lastSyncedSteps: Int = -1
+    @Volatile
+    private var lastSyncedPaused: Boolean? = null
     private var isDateReceiverRegistered = false
 
     private val dateChangeReceiver = object : BroadcastReceiver() {
@@ -232,12 +256,22 @@ class StepCounterService : Service() {
             profileObserverJob = serviceScope.launch {
                 combine(
                     repository.isPausedFlow,
-                    repository.dailyGoalFlow
-                ) { isPaused, dailyGoal -> isPaused to dailyGoal }
+                    repository.userProfileFlow
+                ) { isPaused, profile ->
+                    ObservedServiceState(
+                        isPaused = isPaused,
+                        dailyGoal = profile.dailyGoal,
+                        lockScreenPrivacyEnabled = profile.lockScreenPrivacyEnabled,
+                        appTheme = profile.appTheme,
+                        themePalette = profile.themePalette,
+                        themeAppearance = profile.themeAppearance,
+                        unitSystem = profile.unitSystem
+                    )
+                }
                     .distinctUntilChanged()
                     .collect {
                         if (isForegroundStarted) {
-                            updateNotificationForCurrentState()
+                            updateNotificationForCurrentState(forceSurfaceRefresh = true)
                         }
                     }
             }
@@ -286,8 +320,26 @@ class StepCounterService : Service() {
             eventTimestampNanos = reading.timestampNanos
         )
         val isPaused = repository.isPausedFlow.first()
-        if (updatedDaily.date == currentDateProvider()) {
-            updateNotification(updatedDaily.steps, updatedDaily.goalSteps, isPaused)
+        val profile = repository.userProfileFlow.first()
+        val today = currentDateProvider()
+        if (updatedDaily.date == today) {
+            updateNotification(
+                steps = updatedDaily.steps,
+                goal = profile.dailyGoal,
+                isPaused = isPaused,
+                lockScreenPrivacy = profile.lockScreenPrivacyEnabled
+            )
+            maybePostGoalMilestoneNotification(
+                today = today,
+                steps = updatedDaily.steps,
+                goal = profile.dailyGoal,
+                profile = profile
+            )
+            syncExternalSurfacesIfChanged(
+                date = today,
+                steps = updatedDaily.steps,
+                isPaused = isPaused
+            )
         } else {
             updateNotificationForCurrentState()
         }
@@ -351,6 +403,9 @@ class StepCounterService : Service() {
     private fun handleStop() {
         isForegroundStarted = false
         hasReceivedReadingSinceListen = false
+        lastSyncedDate = null
+        lastSyncedSteps = -1
+        lastSyncedPaused = null
         if (::sensorManager.isInitialized) {
             sensorManager.stopListening()
         }
@@ -380,7 +435,7 @@ class StepCounterService : Service() {
         }
     }
 
-    internal suspend fun updateNotificationForCurrentState() {
+    internal suspend fun updateNotificationForCurrentState(forceSurfaceRefresh: Boolean = false) {
         if (!isForegroundStarted) return
         val today = currentDateProvider()
         val todayRecord = repository.getDailyRecordDirect(today)
@@ -388,16 +443,77 @@ class StepCounterService : Service() {
         val isPaused = repository.isPausedFlow.first()
         val steps = todayRecord?.steps ?: 0
         val goal = profile.dailyGoal
-        updateNotification(steps, goal, isPaused)
+        updateNotification(steps, goal, isPaused, profile.lockScreenPrivacyEnabled)
+        syncExternalSurfacesIfChanged(
+            date = today,
+            steps = steps,
+            isPaused = isPaused,
+            force = forceSurfaceRefresh
+        )
     }
 
-    internal fun updateNotification(steps: Int, goal: Int, isPaused: Boolean) {
+    internal fun updateNotification(
+        steps: Int,
+        goal: Int,
+        isPaused: Boolean,
+        lockScreenPrivacy: Boolean = false
+    ) {
         if (!isForegroundStarted) return
         val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager?.notify(NOTIFICATION_ID, buildNotification(steps, goal, isPaused))
+        notificationManager?.notify(
+            NOTIFICATION_ID,
+            buildNotification(steps, goal, isPaused, lockScreenPrivacy)
+        )
     }
 
-    internal fun buildNotification(steps: Int, goal: Int, isPaused: Boolean): Notification {
+    internal suspend fun maybePostGoalMilestoneNotification(
+        today: String,
+        steps: Int,
+        goal: Int,
+        profile: UserProfile
+    ) {
+        if (!isForegroundStarted) return
+        if (goal <= 0 || steps < goal) return
+        if (!profile.goalNotificationEnabled) return
+        if (repository.lastGoalNotifiedDateFlow.first() == today) return
+
+        repository.markGoalNotifiedDate(today)
+        val notification = buildGoalMilestoneNotification(
+            steps = steps,
+            goal = goal,
+            lockScreenPrivacy = profile.lockScreenPrivacyEnabled
+        )
+        getSystemService(NotificationManager::class.java)?.notify(GOAL_NOTIFICATION_ID, notification)
+    }
+
+    private fun syncExternalSurfacesIfChanged(
+        date: String,
+        steps: Int,
+        isPaused: Boolean,
+        force: Boolean = false
+    ) {
+        val changed = force ||
+            lastSyncedDate != date ||
+            lastSyncedSteps != steps ||
+            lastSyncedPaused != isPaused
+        if (!changed) return
+        lastSyncedDate = date
+        lastSyncedSteps = steps
+        lastSyncedPaused = isPaused
+        requestExternalSurfaceRefresh()
+    }
+
+    internal fun requestExternalSurfaceRefresh() {
+        runCatching { StepCounterWidgetProvider.requestUpdate(this) }
+        runCatching { StepCounterTileService.requestListeningState(this) }
+    }
+
+    internal fun buildNotification(
+        steps: Int,
+        goal: Int,
+        isPaused: Boolean,
+        lockScreenPrivacy: Boolean = false
+    ): Notification {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -434,19 +550,95 @@ class StepCounterService : Service() {
             if (isPaused) R.string.notification_action_resume else R.string.notification_action_pause
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_tab_today)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(getString(R.string.notification_title_steps, formattedSteps))
             .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(openAppIntent)
             .addAction(0, actionLabel, actionPendingIntent)
-            .build()
+
+        if (goal > 0) {
+            builder.setProgress(goal, steps.coerceIn(0, goal), false)
+        }
+
+        if (lockScreenPrivacy) {
+            val privateStatusText = getString(
+                if (isPaused) {
+                    R.string.notification_private_status_paused
+                } else {
+                    R.string.notification_private_status_active
+                }
+            )
+            val publicVersion = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setContentTitle(getString(R.string.notification_private_title))
+                .setContentText(privateStatusText)
+                .setOngoing(true)
+                .setSilent(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openAppIntent)
+                .build()
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
+        } else {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        }
+
+        return builder.build()
+    }
+
+    internal fun buildGoalMilestoneNotification(
+        steps: Int,
+        goal: Int,
+        lockScreenPrivacy: Boolean = false
+    ): Notification {
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            2,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val formattedSteps = String.format(Locale.getDefault(), "%,d", steps.coerceAtLeast(0))
+        val formattedGoal = String.format(Locale.getDefault(), "%,d", goal.coerceAtLeast(0))
+
+        val builder = NotificationCompat.Builder(this, GOAL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(getString(R.string.notification_goal_reached_title))
+            .setContentText(getString(R.string.notification_goal_reached_text, formattedSteps, formattedGoal))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(openAppIntent)
+
+        if (lockScreenPrivacy) {
+            val publicVersion = NotificationCompat.Builder(this, GOAL_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setContentTitle(getString(R.string.notification_private_title))
+                .setContentText(getString(R.string.notification_goal_private_text))
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openAppIntent)
+                .build()
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
+        } else {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        }
+
+        return builder.build()
     }
 
     private fun createNotificationChannel() {
-        val channel = NotificationChannel(
+        val ongoingChannel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_LOW
@@ -454,8 +646,17 @@ class StepCounterService : Service() {
             description = getString(R.string.notification_channel_description)
             setShowBadge(false)
         }
+        val goalChannel = NotificationChannel(
+            GOAL_CHANNEL_ID,
+            getString(R.string.notification_goal_channel_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = getString(R.string.notification_goal_channel_description)
+            setShowBadge(true)
+        }
         val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager?.createNotificationChannel(channel)
+        notificationManager?.createNotificationChannel(ongoingChannel)
+        notificationManager?.createNotificationChannel(goalChannel)
     }
 
     private fun registerDateChangeReceiver() {
